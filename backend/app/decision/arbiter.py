@@ -79,7 +79,7 @@ class DecisionArbiter:
             target = round(current_price + (risk * 2.0), 2)
             exp_r = calibrator.calculate_net_expectancy(cal_prob, current_price, target, stop_loss)
 
-            if exp_r >= 0.20:
+            if exp_r >= 0.10:
                 return DecisionRecord(
                     instrument=instrument,
                     action=DecisionAction.ENTER_LONG,
@@ -105,7 +105,7 @@ class DecisionArbiter:
             target = round(current_price - (risk * 2.0), 2)
             exp_r = calibrator.calculate_net_expectancy(cal_prob, current_price, target, stop_loss)
 
-            if exp_r >= 0.20:
+            if exp_r >= 0.10:
                 return DecisionRecord(
                     instrument=instrument,
                     action=DecisionAction.ENTER_SHORT,
@@ -125,7 +125,7 @@ class DecisionArbiter:
 
         # 3. Strategy: High-Volatility Range Mean-Reversion toward VWAP
         if regime == MarketRegime.HIGH_VOL_RANGE:
-            if (vwap - current_price) >= (atr * 0.8) and current_candle.close > current_candle.open:
+            if (vwap - current_price) >= (atr * 0.5) and current_candle.close > current_candle.open:
                 raw_conf = 0.64
                 cal_prob = calibrator.calibrate(raw_conf)
                 stop_loss = round(current_candle.low - (atr * 0.5), 2)
@@ -149,7 +149,7 @@ class DecisionArbiter:
                         rationale=f"Range Mean-Reversion Long: Oversold bounce toward VWAP ({vwap:.2f}) with +{exp_r:.2f}R."
                     )
 
-            if (current_price - vwap) >= (atr * 0.8) and current_candle.close < current_candle.open:
+            if (current_price - vwap) >= (atr * 0.5) and current_candle.close < current_candle.open:
                 raw_conf = 0.64
                 cal_prob = calibrator.calibrate(raw_conf)
                 stop_loss = round(current_candle.high + (atr * 0.5), 2)

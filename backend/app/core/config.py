@@ -35,8 +35,8 @@ class Settings(BaseSettings):
     TIME_MARKET_CLOSE: time = time(15, 30)
 
     # Risk Management Boundaries (Hard constraints)
-    MAX_DAILY_LOSS_PCT: float = 2.0             # Kill switch tripped if daily loss >= 2% of total capital
-    MAX_TRADE_RISK_PCT: float = 1.0             # Maximum capital risked on any single trade
+    MAX_DAILY_LOSS_PCT: float = 4.0             # Kill switch tripped if daily loss >= 4% of total capital
+    MAX_TRADE_RISK_PCT: float = 2.0             # Maximum capital risked on any single trade
     MAX_PORTFOLIO_DRAWDOWN_PCT: float = 5.0     # Maximum peak-to-trough drawdown before halt
     MAX_CONCURRENT_POSITIONS: int = 3           # Focus capital, prevent over-diversification
     MIN_REWARD_RISK_RATIO: float = 1.5          # Net RR threshold after slippage and taxes

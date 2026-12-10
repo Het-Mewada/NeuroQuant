@@ -51,14 +51,14 @@ class RegimeDetector:
         natr = (atr / current_close) * 100.0
 
         # High volatility threshold (intraday 1m NATR or India VIX)
-        is_high_vol = current_vix > 15.0 or natr > 0.12
+        is_high_vol = current_vix > 13.5 or natr > 0.08
 
         # Trend thresholds (per-bar slope % of price)
         slope_pct = (slope / current_close) * 100.0
 
-        if slope_pct > 0.008 and current_close > sma20:
+        if slope_pct > 0.005 and current_close > sma20:
             return MarketRegime.TRENDING_BULL
-        elif slope_pct < -0.008 and current_close < sma20:
+        elif slope_pct < -0.005 and current_close < sma20:
             return MarketRegime.TRENDING_BEAR
         elif is_high_vol:
             return MarketRegime.HIGH_VOL_RANGE

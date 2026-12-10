@@ -12,6 +12,7 @@ class CandleAggregator:
     def __init__(self, timeframe_minutes: int = 1):
         self.timeframe_minutes = timeframe_minutes
         self.current_candles: Dict[str, Candle] = {}
+        self.candle_history: Dict[str, List[Candle]] = {}
         self.session_highs: Dict[str, float] = {}
         self.session_lows: Dict[str, float] = {}
         self.vwap_cum_pv: Dict[str, float] = {}
@@ -60,6 +61,10 @@ class CandleAggregator:
             if bucket_time > current.timestamp:
                 # Candle completed!
                 completed_candle = current
+                history = self.candle_history.setdefault(inst, [])
+                history.append(completed_candle)
+                if len(history) > 200:
+                    history.pop(0)
                 # Start new candle
                 self.current_candles[inst] = Candle(
                     instrument=inst,
@@ -87,3 +92,6 @@ class CandleAggregator:
         if vol <= 0:
             return 0.0
         return round(self.vwap_cum_pv.get(instrument, 0.0) / vol, 2)
+
+    def get_history(self, instrument: str, limit: int = 50) -> List[Candle]:
+        return self.candle_history.get(instrument, [])[-limit:]

@@ -88,7 +88,23 @@ class PositionManager:
                 updates.append({"position_id": pos.id, "action": "EXITED_TP", "price": current_ltp})
                 continue
 
-            # 3. Market Session Auto Square-Off Check (15:15 IST)
+            # 3. Trailing Stop-Loss: lock in breakeven/profit once trade moves >= 50% toward TP
+            target_dist = abs(pos.take_profit - pos.entry_price)
+            if target_dist > 0:
+                if pos.direction == PositionDirection.LONG.value:
+                    progress = (current_ltp - pos.entry_price) / target_dist
+                    if progress >= 0.5:
+                        trailed_sl = round(pos.entry_price + 0.5 * (current_ltp - pos.entry_price), 2)
+                        if trailed_sl > pos.stop_loss:
+                            pos.stop_loss = trailed_sl
+                else:
+                    progress = (pos.entry_price - current_ltp) / target_dist
+                    if progress >= 0.5:
+                        trailed_sl = round(pos.entry_price - 0.5 * (pos.entry_price - current_ltp), 2)
+                        if trailed_sl < pos.stop_loss:
+                            pos.stop_loss = trailed_sl
+
+            # 4. Market Session Auto Square-Off Check (15:15 IST)
             if market_lifecycle.should_force_exit_intraday(current_dt):
                 await self.engine.execute_exit_order(
                     position=pos,

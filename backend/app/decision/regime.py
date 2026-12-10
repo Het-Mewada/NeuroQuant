@@ -21,9 +21,8 @@ class RegimeDetector:
         if len(candles) < 20:
             return MarketRegime.LOW_VOL_CHOP
 
-        closes = [c.close for c in candles[-20:]]
-        highs = [c.high for c in candles[-20:]]
-        lows = [c.low for c in candles[-20:]]
+        recent = candles[-20:]
+        closes = [c.close for c in recent]
 
         # 1. 20-period Simple Moving Average
         sma20 = sum(closes) / 20.0
@@ -39,9 +38,9 @@ class RegimeDetector:
 
         # 3. Normalized ATR
         true_ranges = []
-        for i in range(1, len(candles[-20:])):
-            c_curr = candles[i]
-            c_prev = candles[i-1]
+        for i in range(1, len(recent)):
+            c_curr = recent[i]
+            c_prev = recent[i - 1]
             tr = max(
                 c_curr.high - c_curr.low,
                 abs(c_curr.high - c_prev.close),
@@ -51,15 +50,15 @@ class RegimeDetector:
         atr = sum(true_ranges) / len(true_ranges) if true_ranges else 10.0
         natr = (atr / current_close) * 100.0
 
-        # High volatility threshold
-        is_high_vol = current_vix > 18.0 or natr > 0.35
+        # High volatility threshold (intraday 1m NATR or India VIX)
+        is_high_vol = current_vix > 15.0 or natr > 0.12
 
-        # Trend thresholds
+        # Trend thresholds (per-bar slope % of price)
         slope_pct = (slope / current_close) * 100.0
 
-        if slope_pct > 0.04 and current_close > sma20:
+        if slope_pct > 0.008 and current_close > sma20:
             return MarketRegime.TRENDING_BULL
-        elif slope_pct < -0.04 and current_close < sma20:
+        elif slope_pct < -0.008 and current_close < sma20:
             return MarketRegime.TRENDING_BEAR
         elif is_high_vol:
             return MarketRegime.HIGH_VOL_RANGE

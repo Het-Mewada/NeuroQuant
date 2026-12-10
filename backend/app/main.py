@@ -81,8 +81,8 @@ async def autonomous_trading_engine_loop():
                     sess_high = aggregator.session_highs.get(tick.instrument, tick.ltp)
                     sess_low = aggregator.session_lows.get(tick.instrument, tick.ltp)
 
-                    # Simulate a 25-candle history from the current active tracking
-                    history = [closed_candle] * 25  # In live mode, fetched from database
+                    # Fetch real rolling candle history from aggregator
+                    history = aggregator.get_history(tick.instrument, limit=50)
 
                     decision = arbiter.evaluate_opportunity(
                         instrument=tick.instrument,

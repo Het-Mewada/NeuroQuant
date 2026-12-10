@@ -53,34 +53,33 @@ class DecisionArbiter:
                 rationale="Preserving capital: Choppy sideways markets consume options premiums via theta decay."
             )
 
-        # 2. Strategy: VWAP Pullback Trend Following
-        # BULLISH: Bull trend + price pulled back near VWAP, holding above it
+        # 2. Strategy: VWAP Pullback / Continuation Trend Following
         ema20 = sum(c.close for c in candles[-20:]) / 20.0
-        atr = max(c.high - c.low for c in candles[-14:])
+        atr = max(1.0, sum(c.high - c.low for c in candles[-14:]) / 14.0)
 
         is_bullish_pullback = (
             regime == MarketRegime.TRENDING_BULL and
-            current_price >= vwap and
-            (current_price - vwap) <= (atr * 0.5) and
-            current_price > ema20
+            current_price > ema20 and
+            current_price >= vwap - (atr * 0.25) and
+            (current_price - vwap) <= (atr * 1.5)
         )
 
         is_bearish_pullback = (
             regime == MarketRegime.TRENDING_BEAR and
-            current_price <= vwap and
-            (vwap - current_price) <= (atr * 0.5) and
-            current_price < ema20
+            current_price < ema20 and
+            current_price <= vwap + (atr * 0.25) and
+            (vwap - current_price) <= (atr * 1.5)
         )
 
         if is_bullish_pullback:
             raw_conf = 0.68
             cal_prob = calibrator.calibrate(raw_conf)
-            stop_loss = round(min(vwap - (atr * 0.4), current_candle.low - 2.0), 2)
-            risk = current_price - stop_loss
+            stop_loss = round(min(vwap - (atr * 0.4), current_candle.low - (atr * 0.25)), 2)
+            risk = max(1.0, current_price - stop_loss)
             target = round(current_price + (risk * 2.0), 2)
             exp_r = calibrator.calculate_net_expectancy(cal_prob, current_price, target, stop_loss)
 
-            if exp_r >= 0.35:
+            if exp_r >= 0.20:
                 return DecisionRecord(
                     instrument=instrument,
                     action=DecisionAction.ENTER_LONG,
@@ -101,12 +100,12 @@ class DecisionArbiter:
         if is_bearish_pullback:
             raw_conf = 0.66
             cal_prob = calibrator.calibrate(raw_conf)
-            stop_loss = round(max(vwap + (atr * 0.4), current_candle.high + 2.0), 2)
-            risk = stop_loss - current_price
+            stop_loss = round(max(vwap + (atr * 0.4), current_candle.high + (atr * 0.25)), 2)
+            risk = max(1.0, stop_loss - current_price)
             target = round(current_price - (risk * 2.0), 2)
             exp_r = calibrator.calculate_net_expectancy(cal_prob, current_price, target, stop_loss)
 
-            if exp_r >= 0.35:
+            if exp_r >= 0.20:
                 return DecisionRecord(
                     instrument=instrument,
                     action=DecisionAction.ENTER_SHORT,
@@ -123,6 +122,56 @@ class DecisionArbiter:
                     },
                     rationale=f"Bearish VWAP Rejection: Price falling below VWAP ({vwap:.2f}) with expected value +{exp_r:.2f}R."
                 )
+
+        # 3. Strategy: High-Volatility Range Mean-Reversion toward VWAP
+        if regime == MarketRegime.HIGH_VOL_RANGE:
+            if (vwap - current_price) >= (atr * 0.8) and current_candle.close > current_candle.open:
+                raw_conf = 0.64
+                cal_prob = calibrator.calibrate(raw_conf)
+                stop_loss = round(current_candle.low - (atr * 0.5), 2)
+                target = round(vwap, 2)
+                exp_r = calibrator.calculate_net_expectancy(cal_prob, current_price, target, stop_loss)
+                if target > current_price and exp_r >= 0.20:
+                    return DecisionRecord(
+                        instrument=instrument,
+                        action=DecisionAction.ENTER_LONG,
+                        raw_confidence=raw_conf,
+                        calibrated_probability=cal_prob,
+                        expected_value_r=exp_r,
+                        regime=regime,
+                        features={
+                            "vwap": vwap,
+                            "atr": round(atr, 2),
+                            "ema20": round(ema20, 2),
+                            "stop_loss": stop_loss,
+                            "target": target
+                        },
+                        rationale=f"Range Mean-Reversion Long: Oversold bounce toward VWAP ({vwap:.2f}) with +{exp_r:.2f}R."
+                    )
+
+            if (current_price - vwap) >= (atr * 0.8) and current_candle.close < current_candle.open:
+                raw_conf = 0.64
+                cal_prob = calibrator.calibrate(raw_conf)
+                stop_loss = round(current_candle.high + (atr * 0.5), 2)
+                target = round(vwap, 2)
+                exp_r = calibrator.calculate_net_expectancy(cal_prob, current_price, target, stop_loss)
+                if target < current_price and exp_r >= 0.20:
+                    return DecisionRecord(
+                        instrument=instrument,
+                        action=DecisionAction.ENTER_SHORT,
+                        raw_confidence=raw_conf,
+                        calibrated_probability=cal_prob,
+                        expected_value_r=exp_r,
+                        regime=regime,
+                        features={
+                            "vwap": vwap,
+                            "atr": round(atr, 2),
+                            "ema20": round(ema20, 2),
+                            "stop_loss": stop_loss,
+                            "target": target
+                        },
+                        rationale=f"Range Mean-Reversion Short: Overbought fade toward VWAP ({vwap:.2f}) with +{exp_r:.2f}R."
+                    )
 
         # Default fallback
         return DecisionRecord(

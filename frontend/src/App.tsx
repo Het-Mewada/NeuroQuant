@@ -10,6 +10,7 @@ import { TerminalScreen } from './components/screens/TerminalScreen';
 import { ExecutionBookScreen } from './components/screens/ExecutionBookScreen';
 import { DecisionIntelligenceScreen } from './components/screens/DecisionIntelligenceScreen';
 import { MarketChainScreen } from './components/screens/MarketChainScreen';
+import { MemoryLearningScreen } from './components/screens/MemoryLearningScreen';
 import type {
   AccountSummary,
   Decision,
@@ -313,11 +314,16 @@ export default function App() {
             />
           )}
 
+          {activeScreen === 'memory-learning' && (
+            <MemoryLearningScreen closedPositions={closedPositions} />
+          )}
+
           {activeScreen !== 'overview' &&
             activeScreen !== 'terminal' &&
             activeScreen !== 'execution-book' &&
             activeScreen !== 'decision-intelligence' &&
-            activeScreen !== 'market-chain' && (
+            activeScreen !== 'market-chain' &&
+            activeScreen !== 'memory-learning' && (
             <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 {SCREEN_TITLES[activeScreen]}

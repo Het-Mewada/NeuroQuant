@@ -500,9 +500,12 @@ export function TradingCandlestickChart({
         {hoveredCandle && hoverPos && !dragMeasure?.dragging && (
           <div
             style={{
-              left: hoverPos.relX > 0.62 ? undefined : `${Math.min(72, hoverPos.relX * 100 + 2)}%`,
-              right: hoverPos.relX > 0.62 ? '78px' : undefined,
-              top: '12px',
+              left: `${(hoverPos.relX * (plotRight / svgW) * 100).toFixed(2)}%`,
+              top: `${Math.max(4, Math.min(58, hoverPos.relY * 100 - 8)).toFixed(1)}%`,
+              transform:
+                hoverPos.relX > 0.58
+                  ? 'translateX(calc(-100% - 14px))'
+                  : 'translateX(14px)',
             }}
             className="pointer-events-none absolute z-20 px-3 py-2 rounded bg-light-surface-elevated/95 dark:bg-dark-surface-elevated/95 border border-light-border dark:border-dark-border shadow-md font-mono text-[11px] tabular-nums flex flex-col gap-1 min-w-[210px]"
           >

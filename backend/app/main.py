@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 import os
 
 from app.core.config import settings
+from app.core.engine_state import engine_state
 from app.models.database import init_db, AsyncSessionLocal, DecisionDB
 from app.models.domain import (
     Order, OrderSide, OrderType, DecisionAction, InstrumentType
@@ -43,6 +44,9 @@ async def autonomous_trading_engine_loop():
 
     async for tick in live_feed.stream_ticks(live_interval_seconds=2.0):
         try:
+            engine_state.last_tick_at = tick.timestamp
+            engine_state.ticks_processed += 1
+
             async with AsyncSessionLocal() as session:
                 pos_manager = PositionManager(session)
                 risk_gate = RiskEngineGate(session)
@@ -72,11 +76,14 @@ async def autonomous_trading_engine_loop():
                     "bid": tick.bid,
                     "ask": tick.ask,
                     "volume": tick.volume,
+                    "vix": live_feed.vix,
+                    "nifty": live_feed.spots.get("NIFTY", 0.0),
+                    "banknifty": live_feed.spots.get("BANKNIFTY", 0.0),
                     "timestamp": tick.timestamp.isoformat()
                 })
 
                 # 3. If a 1-minute candle closed, evaluate trading opportunities
-                if closed_candle:
+                if closed_candle and not engine_state.emergency_stopped:
                     vwap = aggregator.get_session_vwap(tick.instrument)
                     sess_high = aggregator.session_highs.get(tick.instrument, tick.ltp)
                     sess_low = aggregator.session_lows.get(tick.instrument, tick.ltp)
@@ -120,7 +127,11 @@ async def autonomous_trading_engine_loop():
                     })
 
                     # 4. If an entry signal was generated, run deterministic Risk Gate
-                    if decision.action in (DecisionAction.ENTER_LONG, DecisionAction.ENTER_SHORT):
+                    if (
+                        not engine_state.entries_paused
+                        and not engine_state.circuit_breaker_tripped
+                        and decision.action in (DecisionAction.ENTER_LONG, DecisionAction.ENTER_SHORT)
+                    ):
                         stop_loss = decision.features.get("stop_loss", tick.ltp - 20)
                         target = decision.features.get("target", tick.ltp + 40)
                         side = OrderSide.BUY if decision.action == DecisionAction.ENTER_LONG else OrderSide.SELL

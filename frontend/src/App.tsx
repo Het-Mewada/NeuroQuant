@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { MobileNav } from './components/layout/MobileNav';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { SCREEN_TITLES } from './components/layout/navigation';
 import { OverviewScreen } from './components/screens/OverviewScreen';
+import { TerminalScreen } from './components/screens/TerminalScreen';
 import type {
   AccountSummary,
   Decision,
+  EngineStatus,
   EquityPoint,
+  OrderRecord,
   Position,
   ScreenId,
   ThemeMode,
+  ToastNotice,
 } from './types';
 
 const BACKEND_HTTP = window.location.origin;
@@ -37,11 +42,14 @@ export default function App() {
   });
 
   const [summary, setSummary] = useState<AccountSummary | null>(null);
+  const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
   const [closedPositions, setClosedPositions] = useState<Position[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [chainVix, setChainVix] = useState<number>(13.8);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
 
   const [liveTick, setLiveTick] = useState<{
     nse: number;
@@ -57,6 +65,15 @@ export default function App() {
 
   const [equityHistory, setEquityHistory] = useState<EquityPoint[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((tone: ToastNotice['tone'], message: string) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: Date.now(), tone, message });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
+  }, []);
 
   const handleChangeTheme = useCallback((mode: ThemeMode) => {
     setTheme(mode);
@@ -87,11 +104,13 @@ export default function App() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [sumRes, posRes, histRes, decRes, chainRes] = await Promise.all([
+      const [sumRes, engRes, posRes, histRes, ordRes, decRes, chainRes] = await Promise.all([
         fetch(`${BACKEND_HTTP}/api/v1/summary`),
+        fetch(`${BACKEND_HTTP}/api/v1/engine/status`),
         fetch(`${BACKEND_HTTP}/api/v1/positions/active`),
         fetch(`${BACKEND_HTTP}/api/v1/positions/history?limit=30`),
-        fetch(`${BACKEND_HTTP}/api/v1/decisions?limit=30`),
+        fetch(`${BACKEND_HTTP}/api/v1/orders?limit=50`),
+        fetch(`${BACKEND_HTTP}/api/v1/decisions?limit=50`),
         fetch(`${BACKEND_HTTP}/api/v1/options/chain?underlying=NIFTY`),
       ]);
 
@@ -115,8 +134,10 @@ export default function App() {
         }
       }
 
+      if (engRes.ok) setEngineStatus(await engRes.json());
       if (posRes.ok) setPositions(await posRes.json());
       if (histRes.ok) setClosedPositions(await histRes.json());
+      if (ordRes.ok) setOrders(await ordRes.json());
       if (decRes.ok) setDecisions(await decRes.json());
       if (chainRes.ok) {
         const cData = await chainRes.json();
@@ -146,21 +167,24 @@ export default function App() {
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
-            if (payload.type === 'tick' && payload.data) {
+            const eventType = payload.event_type || payload.type;
+            if (eventType === 'TickReceived' && payload.data) {
               const d = payload.data;
               setLiveTick((prev) => ({
-                nse: typeof d.nifty === 'number' ? d.nifty : prev.nse,
-                nseDeltaPct:
-                  typeof d.nifty_change_pct === 'number' ? d.nifty_change_pct : prev.nseDeltaPct,
-                bnf: typeof d.banknifty === 'number' ? d.banknifty : prev.bnf,
-                bnfDeltaPct:
-                  typeof d.banknifty_change_pct === 'number'
-                    ? d.banknifty_change_pct
-                    : prev.bnfDeltaPct,
+                nse: typeof d.nifty === 'number' && d.nifty > 0 ? d.nifty : prev.nse,
+                nseDeltaPct: prev.nseDeltaPct,
+                bnf: typeof d.banknifty === 'number' && d.banknifty > 0 ? d.banknifty : prev.bnf,
+                bnfDeltaPct: prev.bnfDeltaPct,
               }));
               if (typeof d.vix === 'number') {
                 setChainVix(d.vix);
               }
+            } else if (
+              eventType === 'DecisionEvaluated' ||
+              eventType === 'PositionOpened' ||
+              eventType === 'PositionsMarkedToMarket'
+            ) {
+              fetchData();
             }
           } catch {
             // Ignore malformed frame
@@ -181,7 +205,7 @@ export default function App() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (wsRef.current) wsRef.current.close();
     };
-  }, []);
+  }, [fetchData]);
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
@@ -234,7 +258,7 @@ export default function App() {
         </div>
 
         <main className="flex-1 p-gutter-md lg:p-gutter-lg max-w-[1600px] w-full mx-auto flex flex-col gap-gutter-lg">
-          {activeScreen === 'overview' ? (
+          {activeScreen === 'overview' && (
             <OverviewScreen
               summary={summary}
               positions={positions}
@@ -245,13 +269,30 @@ export default function App() {
               wsConnected={wsConnected}
               onNavigate={setActiveScreen}
             />
-          ) : (
+          )}
+
+          {activeScreen === 'terminal' && (
+            <TerminalScreen
+              engineStatus={engineStatus}
+              positions={positions}
+              orders={orders}
+              decisions={decisions}
+              vix={chainVix}
+              niftySpot={liveTick.nse}
+              bankNiftySpot={liveTick.bnf}
+              onRefreshEngine={fetchData}
+              onNavigate={setActiveScreen}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeScreen !== 'overview' && activeScreen !== 'terminal' && (
             <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 {SCREEN_TITLES[activeScreen]}
               </h2>
               <p className="font-body text-body-md text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                This screen is scaffolded in the navigation shell and ready to be implemented next.
+                This screen is next in the implementation queue.
               </p>
               <button
                 type="button"
@@ -264,6 +305,30 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-16 md:bottom-4 right-4 z-50 flex items-center gap-gutter-sm px-3 py-2 rounded bg-light-surface-elevated dark:bg-dark-surface-elevated border border-light-border dark:border-dark-border shadow-lg"
+        >
+          {toast.tone === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-light-loss dark:text-dark-loss shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-light-profit dark:text-dark-profit shrink-0" />
+          )}
+          <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
+            {toast.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <MobileNav
         activeScreen={activeScreen}

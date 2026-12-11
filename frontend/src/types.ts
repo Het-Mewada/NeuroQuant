@@ -34,6 +34,17 @@ export interface AccountSummary {
   banknifty_spot?: number;
 }
 
+export interface EngineStatus {
+  entries_paused: boolean;
+  emergency_stopped: boolean;
+  circuit_breaker_tripped: boolean;
+  circuit_breaker_reason: string | null;
+  ticks_processed: number;
+  last_tick_at: string | null;
+  market_state: string;
+  operational_mode: string;
+}
+
 export interface Position {
   id: string;
   instrument: string;
@@ -54,6 +65,23 @@ export interface Position {
   closed_at?: string | null;
 }
 
+export interface OrderRecord {
+  id: string;
+  position_id?: string | null;
+  decision_id?: string | null;
+  instrument: string;
+  side: string;
+  order_type: string;
+  price: number;
+  quantity: number;
+  status: string;
+  slippage_paid: number;
+  fee_incurred: number;
+  rejection_reason?: string | null;
+  submitted_at: string;
+  executed_at?: string | null;
+}
+
 export interface Decision {
   id: string;
   timestamp?: string;
@@ -65,6 +93,7 @@ export interface Decision {
   expected_value_r?: number;
   expected_r?: number;
   regime: string;
+  features_json?: string;
   rationale?: string;
   veto_reason?: string | null;
 }
@@ -75,13 +104,17 @@ export interface LedgerTx {
   amount: number;
   balance_after: number;
   idempotency_key: string;
+  metadata_json?: string;
   created_at: string;
 }
 
 export interface OptionContract {
   symbol: string;
+  underlying?: string;
   strike: number;
+  expiry?: string;
   option_type: string;
+  lot_size?: number;
   ltp: number;
   bid: number;
   ask: number;
@@ -91,6 +124,129 @@ export interface OptionContract {
   theta: number;
   vega: number;
   open_interest: number;
+}
+
+export interface CandleBar {
+  timestamp: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  vwap: number;
+  ema20: number;
+}
+
+export interface CounterfactualItem {
+  id: string;
+  decision_id: string;
+  instrument: string;
+  shadow_entry_price: number;
+  shadow_exit_price?: number | null;
+  hypothetical_pnl?: number | null;
+  hypothetical_pnl_pct?: number | null;
+  tracking_duration_sec: number;
+  evaluated_at?: string | null;
+}
+
+export interface EpisodicCase {
+  case_id: string;
+  instrument: string;
+  regime: string;
+  action: string;
+  outcome_pnl: number;
+  outcome_won: boolean;
+  return_r: number;
+  created_at: string;
+}
+
+export interface MemoryOverview {
+  brier_score: number;
+  calibration_samples: number;
+  episodic_cases_count: number;
+  episodic_cases: EpisodicCase[];
+  vetoed_decisions_count: number;
+  total_decisions_count: number;
+  counterfactuals: CounterfactualItem[];
+}
+
+export interface RiskOverview {
+  circuit_breaker_tripped: boolean;
+  circuit_breaker_reason: string | null;
+  market_state: string;
+  open_positions_count: number;
+  max_concurrent_positions: number;
+  max_daily_loss_pct: number;
+  max_trade_risk_pct: number;
+  max_portfolio_drawdown_pct: number;
+  min_reward_risk_ratio: number;
+  daily_loss_limit_inr: number;
+  single_trade_limit_inr: number;
+  current_unrealized_pnl: number;
+  risk_at_stop_inr: number;
+  risk_at_stop_pct: number;
+  reserved_margin: number;
+  total_equity: number;
+}
+
+export interface AnalyticsOverview {
+  total_closed_trades: number;
+  winning_trades: number;
+  losing_trades: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  net_realized_pnl: number;
+  gross_profit: number;
+  gross_loss: number;
+  avg_win: number;
+  avg_loss: number;
+  total_fees: number;
+  total_slippage: number;
+  max_drawdown_pct: number;
+  realized_curve: Array<{
+    timestamp: string;
+    equity: number;
+    pnl: number;
+    instrument: string;
+  }>;
+  by_underlying: Array<{
+    underlying: string;
+    trades: number;
+    wins: number;
+    net_pnl: number;
+    fees: number;
+  }>;
+}
+
+export interface RuntimeSettings {
+  project_name: string;
+  version: string;
+  operational_mode: string;
+  initial_virtual_capital: number;
+  currency: string;
+  data_provider: string;
+  target_indices: string[];
+  lot_size_nifty: number;
+  lot_size_banknifty: number;
+  slippage_bps: number;
+  brokerage_per_order: number;
+  stt_options_sell_pct: number;
+  exchange_turnover_pct: number;
+  gst_pct: number;
+  stamp_duty_buy_pct: number;
+  telegram_enabled: boolean;
+  telegram_configured: boolean;
+  upstox_configured: boolean;
+  angel_configured: boolean;
+  schedule: {
+    market_tz: string;
+    pre_market: string;
+    market_open: string;
+    no_trade_open: string;
+    wind_down: string;
+    auto_square_off: string;
+    market_close: string;
+  };
 }
 
 export interface ToastNotice {

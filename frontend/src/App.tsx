@@ -7,6 +7,7 @@ import { CommandPalette } from './components/layout/CommandPalette';
 import { SCREEN_TITLES } from './components/layout/navigation';
 import { OverviewScreen } from './components/screens/OverviewScreen';
 import { TerminalScreen } from './components/screens/TerminalScreen';
+import { ExecutionBookScreen } from './components/screens/ExecutionBookScreen';
 import type {
   AccountSummary,
   Decision,
@@ -286,7 +287,21 @@ export default function App() {
             />
           )}
 
-          {activeScreen !== 'overview' && activeScreen !== 'terminal' && (
+          {activeScreen === 'execution-book' && (
+            <ExecutionBookScreen
+              positions={positions}
+              closedPositions={closedPositions}
+              orders={orders}
+              marketState={summary?.market_state ?? 'Connecting'}
+              vix={chainVix}
+              onRefresh={fetchData}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeScreen !== 'overview' &&
+            activeScreen !== 'terminal' &&
+            activeScreen !== 'execution-book' && (
             <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 {SCREEN_TITLES[activeScreen]}

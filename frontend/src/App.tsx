@@ -9,6 +9,7 @@ import { OverviewScreen } from './components/screens/OverviewScreen';
 import { TerminalScreen } from './components/screens/TerminalScreen';
 import { ExecutionBookScreen } from './components/screens/ExecutionBookScreen';
 import { DecisionIntelligenceScreen } from './components/screens/DecisionIntelligenceScreen';
+import { MarketChainScreen } from './components/screens/MarketChainScreen';
 import type {
   AccountSummary,
   Decision,
@@ -304,10 +305,19 @@ export default function App() {
             <DecisionIntelligenceScreen decisions={decisions} />
           )}
 
+          {activeScreen === 'market-chain' && (
+            <MarketChainScreen
+              initialSpotNifty={liveTick.nse}
+              initialSpotBnf={liveTick.bnf}
+              initialVix={chainVix}
+            />
+          )}
+
           {activeScreen !== 'overview' &&
             activeScreen !== 'terminal' &&
             activeScreen !== 'execution-book' &&
-            activeScreen !== 'decision-intelligence' && (
+            activeScreen !== 'decision-intelligence' &&
+            activeScreen !== 'market-chain' && (
             <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 {SCREEN_TITLES[activeScreen]}

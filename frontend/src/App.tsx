@@ -13,11 +13,13 @@ import { MarketChainScreen } from './components/screens/MarketChainScreen';
 import { MemoryLearningScreen } from './components/screens/MemoryLearningScreen';
 import { RiskManagementScreen } from './components/screens/RiskManagementScreen';
 import { PerformanceAnalyticsScreen } from './components/screens/PerformanceAnalyticsScreen';
+import { CapitalLedgerScreen } from './components/screens/CapitalLedgerScreen';
 import type {
   AccountSummary,
   Decision,
   EngineStatus,
   EquityPoint,
+  LedgerTx,
   OrderRecord,
   Position,
   ScreenId,
@@ -53,6 +55,7 @@ export default function App() {
   const [closedPositions, setClosedPositions] = useState<Position[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [ledger, setLedger] = useState<LedgerTx[]>([]);
   const [chainVix, setChainVix] = useState<number>(13.8);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -110,13 +113,14 @@ export default function App() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [sumRes, engRes, posRes, histRes, ordRes, decRes, chainRes] = await Promise.all([
+      const [sumRes, engRes, posRes, histRes, ordRes, decRes, ledRes, chainRes] = await Promise.all([
         fetch(`${BACKEND_HTTP}/api/v1/summary`),
         fetch(`${BACKEND_HTTP}/api/v1/engine/status`),
         fetch(`${BACKEND_HTTP}/api/v1/positions/active`),
         fetch(`${BACKEND_HTTP}/api/v1/positions/history?limit=30`),
         fetch(`${BACKEND_HTTP}/api/v1/orders?limit=50`),
         fetch(`${BACKEND_HTTP}/api/v1/decisions?limit=50`),
+        fetch(`${BACKEND_HTTP}/api/v1/ledger?limit=100`),
         fetch(`${BACKEND_HTTP}/api/v1/options/chain?underlying=NIFTY`),
       ]);
 
@@ -145,6 +149,7 @@ export default function App() {
       if (histRes.ok) setClosedPositions(await histRes.json());
       if (ordRes.ok) setOrders(await ordRes.json());
       if (decRes.ok) setDecisions(await decRes.json());
+      if (ledRes.ok) setLedger(await ledRes.json());
       if (chainRes.ok) {
         const cData = await chainRes.json();
         if (typeof cData.vix === 'number') setChainVix(cData.vix);
@@ -328,6 +333,15 @@ export default function App() {
             <PerformanceAnalyticsScreen closedPositions={closedPositions} />
           )}
 
+          {activeScreen === 'capital-ledger' && (
+            <CapitalLedgerScreen
+              summary={summary}
+              ledger={ledger}
+              onRefresh={fetchData}
+              onNotify={showToast}
+            />
+          )}
+
           {activeScreen !== 'overview' &&
             activeScreen !== 'terminal' &&
             activeScreen !== 'execution-book' &&
@@ -335,7 +349,8 @@ export default function App() {
             activeScreen !== 'market-chain' &&
             activeScreen !== 'memory-learning' &&
             activeScreen !== 'risk-management' &&
-            activeScreen !== 'performance-analytics' && (
+            activeScreen !== 'performance-analytics' &&
+            activeScreen !== 'capital-ledger' && (
             <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 {SCREEN_TITLES[activeScreen]}

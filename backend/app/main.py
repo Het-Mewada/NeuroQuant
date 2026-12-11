@@ -41,6 +41,15 @@ async def autonomous_trading_engine_loop():
     logger.info("Starting NeuroQuant Autonomous Trading Engine background loop...")
     await asyncio.sleep(2.0)  # Brief warm-up
 
+    # Backfill recent 1m candles on startup so strategy evaluation works immediately
+    for inst in ("NIFTY", "BANKNIFTY"):
+        try:
+            recent_candles = await asyncio.to_thread(live_feed.fetch_recent_candles, inst, 50)
+            loaded = aggregator.seed_history(inst, recent_candles)
+            logger.info(f"Startup candle backfill for {inst}: loaded {loaded} historical 1m candles.")
+        except Exception as e:
+            logger.warning(f"Startup candle backfill failed for {inst}: {e}")
+
     async for tick in live_feed.stream_ticks(live_interval_seconds=2.0):
         try:
             async with AsyncSessionLocal() as session:

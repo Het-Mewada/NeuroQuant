@@ -95,3 +95,31 @@ class CandleAggregator:
 
     def get_history(self, instrument: str, limit: int = 50) -> List[Candle]:
         return self.candle_history.get(instrument, [])[-limit:]
+
+    def seed_history(self, instrument: str, candles: List[Candle]) -> int:
+        """
+        Pre-loads historical candles on startup so strategy evaluation works immediately.
+        """
+        if not candles:
+            return 0
+
+        trimmed = candles[-200:]
+        self.candle_history[instrument] = list(trimmed)
+
+        # Seed session high/low and VWAP from historical bars if not already initialized
+        if instrument not in self.session_highs:
+            self.session_highs[instrument] = max(c.high for c in trimmed)
+        if instrument not in self.session_lows:
+            self.session_lows[instrument] = min(c.low for c in trimmed)
+        if self.vwap_cum_vol.get(instrument, 0) <= 0:
+            cum_pv = 0.0
+            cum_vol = 0
+            for c in trimmed:
+                typical_price = (c.high + c.low + c.close) / 3.0
+                vol = max(1, c.volume)
+                cum_pv += typical_price * vol
+                cum_vol += vol
+            self.vwap_cum_pv[instrument] = cum_pv
+            self.vwap_cum_vol[instrument] = cum_vol
+
+        return len(trimmed)

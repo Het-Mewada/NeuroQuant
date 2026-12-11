@@ -99,3 +99,26 @@ def test_arbiter_trades_valid_setups_during_low_vol_chop():
     assert decision.action == DecisionAction.ENTER_LONG
     assert decision.expected_value_r >= 0.08
 
+
+def test_aggregator_seed_history_enables_immediate_evaluation():
+    agg = CandleAggregator(timeframe_minutes=1)
+    candles = _make_candles([24000.0 + i * 5.0 for i in range(30)], spread=15.0)
+    loaded = agg.seed_history("NIFTY", candles)
+
+    assert loaded == 30
+    assert len(agg.get_history("NIFTY", limit=50)) == 30
+    assert agg.get_session_vwap("NIFTY") > 0.0
+    assert agg.session_highs["NIFTY"] >= agg.session_lows["NIFTY"]
+
+    arbiter = DecisionArbiter()
+    decision = arbiter.evaluate_opportunity(
+        instrument="NIFTY",
+        candles=agg.get_history("NIFTY", limit=50),
+        vwap=agg.get_session_vwap("NIFTY"),
+        session_high=agg.session_highs["NIFTY"],
+        session_low=agg.session_lows["NIFTY"],
+        vix=14.0,
+    )
+    assert decision.veto_reason != "Insufficient historical bars for structural evaluation (< 20 candles)"
+
+

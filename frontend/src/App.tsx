@@ -12,6 +12,7 @@ import { DecisionIntelligenceScreen } from './components/screens/DecisionIntelli
 import { MarketChainScreen } from './components/screens/MarketChainScreen';
 import { MemoryLearningScreen } from './components/screens/MemoryLearningScreen';
 import { RiskManagementScreen } from './components/screens/RiskManagementScreen';
+import { PerformanceAnalyticsScreen } from './components/screens/PerformanceAnalyticsScreen';
 import type {
   AccountSummary,
   Decision,
@@ -323,13 +324,18 @@ export default function App() {
             <RiskManagementScreen positions={positions} onNotify={showToast} />
           )}
 
+          {activeScreen === 'performance-analytics' && (
+            <PerformanceAnalyticsScreen closedPositions={closedPositions} />
+          )}
+
           {activeScreen !== 'overview' &&
             activeScreen !== 'terminal' &&
             activeScreen !== 'execution-book' &&
             activeScreen !== 'decision-intelligence' &&
             activeScreen !== 'market-chain' &&
             activeScreen !== 'memory-learning' &&
-            activeScreen !== 'risk-management' && (
+            activeScreen !== 'risk-management' &&
+            activeScreen !== 'performance-analytics' && (
             <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 {SCREEN_TITLES[activeScreen]}

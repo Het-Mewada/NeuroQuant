@@ -4,6 +4,7 @@ import type { Decision } from '../../types';
 
 interface DecisionIntelligenceScreenProps {
   decisions: Decision[];
+  calibrationPrior: number;
 }
 
 type EventFilter = 'all' | 'entry' | 'exit' | 'hold' | 'veto' | 'regime';
@@ -47,7 +48,10 @@ function getBadgeStyle(kind: EventFilter): string {
   }
 }
 
-export function DecisionIntelligenceScreen({ decisions }: DecisionIntelligenceScreenProps) {
+export function DecisionIntelligenceScreen({
+  decisions,
+  calibrationPrior,
+}: DecisionIntelligenceScreenProps) {
   const [filter, setFilter] = useState<EventFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -243,7 +247,9 @@ export function DecisionIntelligenceScreen({ decisions }: DecisionIntelligenceSc
                     <span className="font-body text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                       Prior Mean (Shrinkage Baseline)
                     </span>
-                    <span className="text-light-on-surface dark:text-dark-on-surface">0.50</span>
+                    <span className="text-light-on-surface dark:text-dark-on-surface">
+                      {calibrationPrior.toFixed(2)}
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="font-body text-light-on-surface-secondary dark:text-dark-on-surface-secondary">

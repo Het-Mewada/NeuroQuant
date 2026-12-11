@@ -26,6 +26,8 @@ export function MarketChainScreen({
   const [chain, setChain] = useState<OptionContract[]>([]);
   const [spot, setSpot] = useState<number>(initialSpotNifty);
   const [vix, setVix] = useState<number>(initialVix);
+  const [expiryLabel, setExpiryLabel] = useState<string>('WEEKLY');
+  const [provenance, setProvenance] = useState<string>('Black-Scholes Model');
   const [density, setDensity] = useState<'compact' | 'comfortable'>('compact');
   const [showGreekGuide, setShowGreekGuide] = useState<boolean>(false);
 
@@ -37,6 +39,8 @@ export function MarketChainScreen({
         setChain(data.chain || []);
         if (typeof data.spot === 'number') setSpot(data.spot);
         if (typeof data.vix === 'number') setVix(data.vix);
+        if (typeof data.expiry === 'string') setExpiryLabel(data.expiry);
+        if (typeof data.provenance === 'string') setProvenance(data.provenance);
       }
     } catch {
       // silent retry
@@ -162,10 +166,10 @@ export function MarketChainScreen({
 
         <div className="flex flex-wrap items-center gap-gutter-sm">
           <span className="font-mono text-mono-sm px-2 py-0.5 rounded-sm bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle">
-            Live Spot Feed
+            Expiry: {expiryLabel}
           </span>
           <span className="font-mono text-mono-sm px-2 py-0.5 rounded-sm bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle">
-            Greeks: Black-Scholes Model
+            {provenance}
           </span>
         </div>
       </section>

@@ -28,48 +28,84 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
     return () => window.clearInterval(timer);
   }, [fetchMemory]);
 
+  const postMortems = memory?.post_mortems ?? [];
+  const calibrationBins = memory?.calibration_bins ?? [];
+
   const stats = useMemo(() => {
+    const cleanSkillWins = postMortems.filter((p) => p.verdict === 'CLEAN_SKILL_WIN').length;
+    const luckyWins = postMortems.filter((p) => p.verdict === 'LUCKY_WIN').length;
     const wins = closedPositions.filter((p) => p.realized_pnl > 0);
     const losses = closedPositions.filter((p) => p.realized_pnl <= 0);
     const winPct =
       closedPositions.length > 0 ? (wins.length / closedPositions.length) * 100 : 0;
 
-    // Group closed trades by exit reason / underlying for real pattern breakdown
+    // Group by post-mortem verdict or exit reason
     const buckets = new Map<
       string,
       { label: string; count: number; wins: number; netPnl: number }
     >();
-    for (const pos of closedPositions) {
-      const key = `${pos.underlying} · ${pos.exit_reason || 'CLOSED'}`;
-      const b = buckets.get(key) || { label: key, count: 0, wins: 0, netPnl: 0 };
-      b.count += 1;
-      if (pos.realized_pnl > 0) b.wins += 1;
-      b.netPnl += pos.realized_pnl;
-      buckets.set(key, b);
+    if (postMortems.length > 0) {
+      for (const pm of postMortems) {
+        const b = buckets.get(pm.verdict) || { label: pm.verdict, count: 0, wins: 0, netPnl: 0 };
+        b.count += 1;
+        if (pm.won) b.wins += 1;
+        b.netPnl += pm.realized_pnl;
+        buckets.set(pm.verdict, b);
+      }
+    } else {
+      for (const pos of closedPositions) {
+        const key = `${pos.underlying} · ${pos.exit_reason || 'CLOSED'}`;
+        const b = buckets.get(key) || { label: key, count: 0, wins: 0, netPnl: 0 };
+        b.count += 1;
+        if (pos.realized_pnl > 0) b.wins += 1;
+        b.netPnl += pos.realized_pnl;
+        buckets.set(key, b);
+      }
     }
 
     return {
+      cleanSkillWins,
+      luckyWins,
       winsCount: wins.length,
       lossesCount: losses.length,
       winPct,
       patterns: Array.from(buckets.values()),
     };
-  }, [closedPositions]);
+  }, [closedPositions, postMortems]);
 
-  // Real MFE/MAE scatter points from closedPositions (normalized by stop/target distance)
-  const scatterPoints = useMemo(() => {
-    return closedPositions.slice(0, 24).map((pos) => {
-      const riskDist = Math.max(0.1, Math.abs(pos.entry_price - pos.stop_loss));
-      const targetDist = Math.max(0.1, Math.abs(pos.take_profit - pos.entry_price));
-      const pnlPts = pos.current_price - pos.entry_price;
-      const maeNorm = pnlPts < 0 ? Math.min(1, Math.abs(pnlPts) / riskDist) : 0.15;
-      const mfeNorm = pnlPts > 0 ? Math.min(1, pnlPts / targetDist) : 0.15;
-      const cx = Math.round(50 + maeNorm * 380);
-      const cy = Math.round(170 - mfeNorm * 140);
-      const won = pos.realized_pnl > 0;
-      return { id: pos.id, cx, cy, won, label: pos.instrument };
+  // Real Calibration Curve SVG coordinates from calibration_bins
+  const calibrationChart = useMemo(() => {
+    if (calibrationBins.length === 0) return null;
+    const pts = calibrationBins.map((b) => {
+      const clampedPred = Math.max(0.05, Math.min(0.95, b.avg_predicted));
+      const clampedEmp = Math.max(0.0, Math.min(1.0, b.empirical_win_rate));
+      const x = Math.round(40 + ((clampedPred - 0.05) / 0.9) * 420);
+      const y = Math.round(180 - clampedEmp * 160);
+      return { x, y, bin: b };
     });
-  }, [closedPositions]);
+    const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    return { pts, path };
+  }, [calibrationBins]);
+
+  // Real MFE/MAE scatter points from postMortems (real intratrade mae_ratio & mfe_ratio)
+  const scatterPoints = useMemo(() => {
+    if (postMortems.length > 0) {
+      return postMortems.slice(0, 30).map((pm) => {
+        const maeNorm = Math.min(1.2, Math.max(0.0, pm.mae_ratio));
+        const mfeNorm = Math.min(1.2, Math.max(0.0, pm.mfe_ratio));
+        const cx = Math.round(50 + (maeNorm / 1.2) * 390);
+        const cy = Math.round(170 - (mfeNorm / 1.2) * 140);
+        const tone =
+          pm.verdict === 'LUCKY_WIN'
+            ? 'lucky'
+            : pm.won
+              ? 'skill'
+              : 'loss';
+        return { id: pm.id, cx, cy, tone, label: `${pm.instrument} (${pm.verdict})` };
+      });
+    }
+    return [];
+  }, [postMortems]);
 
   return (
     <div className="flex flex-col gap-gutter-md">
@@ -88,25 +124,25 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
             </span>
           </div>
           <p className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-            Tracks empirical win calibration, episodic vector memory cases, and realized trade attribution.
+            Separates genuine structural skill from lucky variance using intratrade MFE/MAE attribution.
           </p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-gutter-md font-mono tabular-nums">
           <div className="flex flex-col">
             <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Winning Trades
+              Clean Skill Wins
             </span>
             <span className="text-mono-lg text-light-profit dark:text-dark-profit">
-              {stats.winsCount} ({stats.winPct.toFixed(1)}%)
+              {postMortems.length > 0 ? stats.cleanSkillWins : stats.winsCount} ({stats.winPct.toFixed(1)}%)
             </span>
           </div>
           <div className="flex flex-col">
             <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Losing Trades
+              Lucky Anomalies
             </span>
-            <span className="text-mono-lg text-light-loss dark:text-dark-loss">
-              {stats.lossesCount}
+            <span className="text-mono-lg text-light-warning dark:text-dark-warning">
+              {stats.luckyWins}
             </span>
           </div>
           <div className="flex flex-col">
@@ -148,11 +184,11 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
                 Bayesian Confidence Calibration
               </h2>
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                {memory?.calibration_samples ?? 0} calibration samples recorded in session
+                Predicted probability vs. empirical win rate ({memory?.calibration_samples ?? 0} samples)
               </span>
             </div>
             <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
-              Brier: {(memory?.brier_score ?? 0.25).toFixed(3)}
+              ECE: {(memory?.ece ?? 0).toFixed(3)}
             </span>
           </header>
 
@@ -165,15 +201,16 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
               <line x1="40" y1="180" x2="460" y2="180" className="stroke-light-border dark:stroke-dark-border" strokeWidth="1" />
 
               <text x="6" y="24" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[10px]">
-                0.80
+                1.00
               </text>
               <text x="6" y="104" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[10px]">
-                0.65
-              </text>
-              <text x="6" y="182" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[10px]">
                 0.50
               </text>
+              <text x="6" y="182" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[10px]">
+                0.00
+              </text>
 
+              {/* Ideal 45-degree diagonal */}
               <line
                 x1="40"
                 y1="180"
@@ -184,17 +221,41 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
                 strokeDasharray="4 4"
               />
 
+              {/* Real empirical calibration curve */}
+              {calibrationChart && (
+                <>
+                  {calibrationChart.pts.length > 1 && (
+                    <path
+                      d={calibrationChart.path}
+                      fill="none"
+                      className="stroke-light-primary dark:stroke-dark-primary"
+                      strokeWidth="2"
+                    />
+                  )}
+                  {calibrationChart.pts.map((pt, i) => (
+                    <circle
+                      key={i}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r="4"
+                      className="fill-light-primary dark:fill-dark-primary"
+                    >
+                      <title>
+                        Pred: {pt.bin.avg_predicted.toFixed(2)} | Win: {(pt.bin.empirical_win_rate * 100).toFixed(1)}% ({pt.bin.count})
+                      </title>
+                    </circle>
+                  ))}
+                </>
+              )}
+
               <text x="40" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
+                0.05
+              </text>
+              <text x="240" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
                 0.50
               </text>
-              <text x="160" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
-                0.60
-              </text>
-              <text x="280" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
-                0.70
-              </text>
-              <text x="405" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
-                0.80
+              <text x="435" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
+                0.95
               </text>
             </svg>
           </div>
@@ -208,16 +269,20 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
           <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <div className="flex flex-col gap-0.5">
               <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                Outcome Excursion Attribution
+                MFE vs. MAE Trade Attribution
               </h2>
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Closed trade outcome distribution ({closedPositions.length} closed trades)
+                Intratrade favourable vs. adverse excursion ratios ({postMortems.length} audited)
               </span>
             </div>
             <div className="flex items-center gap-gutter-sm font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-light-profit dark:bg-dark-profit" />
-                Win
+                Skill
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" />
+                Lucky
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-light-loss dark:bg-dark-loss" />
@@ -229,7 +294,7 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
           <div className="w-full h-[220px]">
             {scatterPoints.length === 0 ? (
               <div className="h-full flex items-center justify-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                No closed trades yet to plot excursion attribution.
+                No post-mortem audited trades yet to plot MFE/MAE attribution.
               </div>
             ) : (
               <svg viewBox="0 0 480 200" className="w-full h-full overflow-visible">
@@ -244,9 +309,11 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
                     cy={pt.cy}
                     r="5"
                     className={
-                      pt.won
+                      pt.tone === 'skill'
                         ? 'fill-light-profit dark:fill-dark-profit'
-                        : 'fill-light-loss dark:fill-dark-loss'
+                        : pt.tone === 'lucky'
+                          ? 'fill-light-warning dark:fill-dark-warning'
+                          : 'fill-light-loss dark:fill-dark-loss'
                     }
                   >
                     <title>{pt.label}</title>
@@ -254,10 +321,10 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
                 ))}
 
                 <text x="45" y="32" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
-                  Favourable ↑
+                  MFE Ratio ↑
                 </text>
-                <text x="385" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
-                  Adverse →
+                <text x="380" y="196" className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[11px]">
+                  MAE Ratio →
                 </text>
               </svg>
             )}
@@ -273,23 +340,23 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
         >
           <header className="flex items-center justify-between">
             <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-              Realized Breakdown by Outcome
+              Attribution Breakdown
             </h2>
             <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Closed Trades
+              Post-Mortem Verdicts
             </span>
           </header>
 
           {stats.patterns.length === 0 ? (
             <div className="py-6 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              No closed trade buckets recorded yet.
+              No closed trade attribution buckets recorded yet.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse font-mono text-mono-sm tabular-nums">
                 <thead>
                   <tr className="border-b border-light-border dark:border-dark-border font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                    <th scope="col" className="py-2 pr-3">Bucket</th>
+                    <th scope="col" className="py-2 pr-3">Verdict / Bucket</th>
                     <th scope="col" className="py-2 px-2 text-right">N</th>
                     <th scope="col" className="py-2 px-2 text-right">Win %</th>
                     <th scope="col" className="py-2 pl-2 text-right">Net P&amp;L</th>
@@ -337,49 +404,47 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
             </span>
           </header>
 
-          {closedPositions.length === 0 && (memory?.episodic_cases.length ?? 0) === 0 ? (
+          {postMortems.length === 0 ? (
             <div className="py-6 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
               Post-mortem learning records populate automatically when trades close.
             </div>
           ) : (
             <ul className="divide-y divide-light-border dark:divide-dark-border">
-              {closedPositions.slice(0, 4).map((pos) => {
-                const won = pos.realized_pnl > 0;
-                return (
-                  <li key={pos.id} className="py-2.5 flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-gutter-sm">
-                      <div className="flex items-center gap-gutter-xs">
-                        <span
-                          className={`font-label text-label-sm px-2 py-0.5 rounded-sm ${
-                            won
+              {postMortems.slice(0, 4).map((pm) => (
+                <li key={pm.id} className="py-2.5 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-gutter-sm">
+                    <div className="flex items-center gap-gutter-xs">
+                      <span
+                        className={`font-label text-label-sm px-2 py-0.5 rounded-sm ${
+                          pm.verdict === 'LUCKY_WIN'
+                            ? 'bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle'
+                            : pm.won
                               ? 'bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle'
                               : 'bg-light-loss-subtle dark:bg-dark-loss-subtle text-light-on-loss-subtle dark:text-dark-on-loss-subtle'
-                          }`}
-                        >
-                          {pos.exit_reason || (won ? 'WIN' : 'LOSS')}
-                        </span>
-                        <span className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
-                          {pos.instrument}
-                        </span>
-                      </div>
-                      <span
-                        className={`font-mono text-mono-sm ${
-                          won
-                            ? 'text-light-profit dark:text-dark-profit'
-                            : 'text-light-loss dark:text-dark-loss'
                         }`}
                       >
-                        {pos.realized_pnl >= 0 ? '+' : ''}
-                        {formatINR(pos.realized_pnl)}
+                        {pm.verdict}
+                      </span>
+                      <span className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
+                        {pm.instrument}
                       </span>
                     </div>
-                    <p className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                      Entry {formatINR(pos.entry_price)} → Exit {formatINR(pos.current_price)} · Fees{' '}
-                      {formatINR(pos.total_fees)}
-                    </p>
-                  </li>
-                );
-              })}
+                    <span
+                      className={`font-mono text-mono-sm ${
+                        pm.won
+                          ? 'text-light-profit dark:text-dark-profit'
+                          : 'text-light-loss dark:text-dark-loss'
+                      }`}
+                    >
+                      {pm.realized_pnl >= 0 ? '+' : ''}
+                      {formatINR(pm.realized_pnl)}
+                    </span>
+                  </div>
+                  <p className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+                    {pm.insight}
+                  </p>
+                </li>
+              ))}
             </ul>
           )}
         </section>

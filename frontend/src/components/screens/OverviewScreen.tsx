@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Terminal } from 'lucide-react';
 import type {
   AccountSummary,
@@ -16,13 +16,15 @@ interface OverviewScreenProps {
   decisions: Decision[];
   equityHistory: EquityPoint[];
   vix: number;
+  vixChangePct: number;
   wsConnected: boolean;
   onNavigate: (screen: ScreenId) => void;
 }
 
 type ChartRange = '1D' | '1W' | '1M' | '3M' | 'ALL';
 
-const INITIAL_PAPER_CAPITAL = 500000;
+const BACKEND_HTTP = window.location.origin;
+const DEFAULT_PAPER_CAPITAL = 500000;
 
 function formatShortTime(ts?: string | null): string {
   if (!ts) return '—';
@@ -68,19 +70,42 @@ export function OverviewScreen({
   decisions,
   equityHistory,
   vix,
+  vixChangePct,
   wsConnected,
   onNavigate,
 }: OverviewScreenProps) {
   const [range, setRange] = useState<ChartRange>('1D');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [persistedSeries, setPersistedSeries] = useState<EquityPoint[]>([]);
 
-  const totalEquity = summary?.total_equity ?? INITIAL_PAPER_CAPITAL;
-  const availableCash = summary?.available_cash ?? INITIAL_PAPER_CAPITAL;
+  useEffect(() => {
+    let active = true;
+    const loadHistory = async () => {
+      try {
+        const res = await fetch(`${BACKEND_HTTP}/api/v1/equity-history?range=${range}`);
+        if (res.ok && active) {
+          setPersistedSeries(await res.json());
+        }
+      } catch {
+        // silent fallback to live session history
+      }
+    };
+    loadHistory();
+    const timer = window.setInterval(loadHistory, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [range]);
+
+  const investedCapital = summary?.net_invested_capital ?? DEFAULT_PAPER_CAPITAL;
+  const totalEquity = summary?.total_equity ?? investedCapital;
+  const availableCash = summary?.available_cash ?? investedCapital;
   const reservedMargin = summary?.reserved_margin ?? 0;
   const unrealizedPnl = summary?.unrealized_pnl ?? 0;
   const realizedPnl = summary?.realized_pnl ?? 0;
   const totalPnl = unrealizedPnl + realizedPnl;
-  const totalPnlPct = INITIAL_PAPER_CAPITAL > 0 ? (totalPnl / INITIAL_PAPER_CAPITAL) * 100 : 0;
+  const totalPnlPct = investedCapital > 0 ? (totalPnl / investedCapital) * 100 : 0;
   const utilizationPct = totalEquity > 0 ? (reservedMargin / totalEquity) * 100 : 0;
 
   // Compute real portfolio risk at stop-loss across open positions
@@ -111,23 +136,20 @@ export function OverviewScreen({
     return { niftyPct, bnfPct, cashPct };
   }, [positions, totalEquity]);
 
-  // Filter real equity history by selected range
+  // Combine persisted SQLite snapshots with live session points
   const filteredSeries = useMemo(() => {
-    if (equityHistory.length === 0) {
-      return [{ timestamp: Date.now(), equity: totalEquity }];
+    const merged = [...persistedSeries];
+    const lastTs = merged[merged.length - 1]?.timestamp ?? 0;
+    for (const pt of equityHistory) {
+      if (pt.timestamp > lastTs) {
+        merged.push(pt);
+      }
     }
-    const now = Date.now();
-    const cutoffs: Record<ChartRange, number> = {
-      '1D': 24 * 60 * 60 * 1000,
-      '1W': 7 * 24 * 60 * 60 * 1000,
-      '1M': 30 * 24 * 60 * 60 * 1000,
-      '3M': 90 * 24 * 60 * 60 * 1000,
-      ALL: Number.MAX_SAFE_INTEGER,
-    };
-    const cutoff = now - cutoffs[range];
-    const pts = equityHistory.filter((p) => p.timestamp >= cutoff);
-    return pts.length > 0 ? pts : equityHistory;
-  }, [equityHistory, range, totalEquity]);
+    if (merged.length === 0) {
+      return [{ timestamp: 0, equity: totalEquity }];
+    }
+    return merged;
+  }, [persistedSeries, equityHistory, totalEquity]);
 
   // Compute SVG path coordinates from real equityHistory
   const chartGeometry = useMemo(() => {
@@ -610,8 +632,20 @@ export function OverviewScreen({
                 <dt className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                   India VIX
                 </dt>
-                <dd className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
-                  {vix.toFixed(2)}
+                <dd className="flex items-baseline gap-gutter-sm font-mono tabular-nums">
+                  <span className="text-mono-md text-light-on-surface dark:text-dark-on-surface">
+                    {vix.toFixed(2)}
+                  </span>
+                  <span
+                    className={`text-mono-sm ${
+                      vixChangePct <= 0
+                        ? 'text-light-profit dark:text-dark-profit'
+                        : 'text-light-loss dark:text-dark-loss'
+                    }`}
+                  >
+                    {vixChangePct >= 0 ? '+' : ''}
+                    {vixChangePct.toFixed(2)}%
+                  </span>
                 </dd>
               </div>
               <div className="py-2 flex items-center justify-between gap-gutter-sm">

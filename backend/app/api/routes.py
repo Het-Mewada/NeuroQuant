@@ -1,6 +1,6 @@
 import json
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, desc
@@ -24,6 +24,9 @@ from app.models.database import (
     DecisionDB,
     LedgerTransactionDB,
     CounterfactualDB,
+    EquitySnapshotDB,
+    PostMortemDB,
+    RuntimeConfigDB,
 )
 from app.models.domain import Order, OrderSide, OrderType, PositionStatus
 from app.risk.engine import RiskEngineGate
@@ -103,6 +106,19 @@ async def get_account_summary(db: AsyncSession = Depends(get_db)):
 
     market_state = market_lifecycle.determine_state()
 
+    led_res = await db.execute(
+        select(LedgerTransactionDB).where(LedgerTransactionDB.account_id == "default_user")
+    )
+    net_invested = 0.0
+    for tx in led_res.scalars().all():
+        t = tx.tx_type.upper()
+        if "DEPOSIT" in t or "INITIAL" in t:
+            net_invested += abs(tx.amount)
+        elif "WITHDRAW" in t:
+            net_invested -= abs(tx.amount)
+    if net_invested <= 0:
+        net_invested = settings.INITIAL_VIRTUAL_CAPITAL
+
     return {
         "account_id": account.id,
         "total_equity": round(account.total_equity + unrealized_pnl, 2),
@@ -110,12 +126,48 @@ async def get_account_summary(db: AsyncSession = Depends(get_db)):
         "reserved_margin": round(account.reserved_margin, 2),
         "unrealized_pnl": round(unrealized_pnl, 2),
         "realized_pnl": round(realized_pnl, 2),
+        "net_invested_capital": round(net_invested, 2),
         "open_positions_count": len(open_positions),
         "market_state": market_state.value,
         "currency": account.currency,
         "nifty_spot": live_feed.spots.get("NIFTY", 22936.75),
+        "nifty_change_pct": live_feed.change_pcts.get("NIFTY", 0.0),
         "banknifty_spot": live_feed.spots.get("BANKNIFTY", 54909.65),
+        "banknifty_change_pct": live_feed.change_pcts.get("BANKNIFTY", 0.0),
+        "vix": live_feed.vix,
+        "vix_change_pct": live_feed.change_pcts.get("VIX", 0.0),
     }
+
+
+@router.get("/equity-history")
+async def get_equity_history(range: str = "1D", db: AsyncSession = Depends(get_db)):
+    now = datetime.utcnow()
+    cutoffs = {
+        "1D": timedelta(days=1),
+        "1W": timedelta(days=7),
+        "1M": timedelta(days=30),
+        "3M": timedelta(days=90),
+    }
+    query = select(EquitySnapshotDB).where(EquitySnapshotDB.account_id == "default_user")
+    if range.upper() in cutoffs:
+        query = query.where(EquitySnapshotDB.timestamp >= now - cutoffs[range.upper()])
+    query = query.order_by(EquitySnapshotDB.timestamp)
+
+    res = await db.execute(query)
+    rows = res.scalars().all()
+
+    # Downsample if very large
+    if len(rows) > 120:
+        step = max(1, len(rows) // 120)
+        rows = rows[::step]
+
+    return [
+        {
+            "timestamp": int(r.timestamp.timestamp() * 1000),
+            "equity": round(r.equity, 2),
+        }
+        for r in rows
+    ]
 
 
 @router.get("/engine/status")
@@ -129,6 +181,8 @@ async def get_engine_status():
         "last_tick_at": engine_state.last_tick_at.isoformat() if engine_state.last_tick_at else None,
         "market_state": market_lifecycle.determine_state().value,
         "operational_mode": settings.OPERATIONAL_MODE,
+        "confidence_floor": 0.65,
+        "calibration_prior": 0.50,
     }
 
 
@@ -320,7 +374,11 @@ async def get_options_chain(underlying: str = "NIFTY"):
     return {
         "underlying": underlying,
         "spot": live_feed.spots[underlying],
+        "spot_change_pct": live_feed.change_pcts.get(underlying, 0.0),
         "vix": live_feed.vix,
+        "vix_change_pct": live_feed.change_pcts.get("VIX", 0.0),
+        "expiry": chain[0].expiry if chain else "WEEKLY",
+        "provenance": live_feed.chain_provenance.get(underlying, "Black-Scholes Model"),
         "chain": [c.model_dump() for c in chain],
     }
 
@@ -404,15 +462,66 @@ async def get_memory_and_learning(db: AsyncSession = Depends(get_db)):
     )
     counterfactuals = cf_res.scalars().all()
 
+    pm_res = await db.execute(
+        select(PostMortemDB).order_by(desc(PostMortemDB.created_at)).limit(50)
+    )
+    post_mortems = pm_res.scalars().all()
+
     dec_res = await db.execute(select(DecisionDB))
     all_decisions = dec_res.scalars().all()
     vetoed_count = sum(1 for d in all_decisions if d.veto_reason or "VETO" in d.action.upper())
 
+    # Compute real empirical calibration bins & Expected Calibration Error (ECE)
+    bins_map = {}
+    for prob, won in calibrator.history:
+        bucket = min(0.95, max(0.05, round(prob * 10.0) / 10.0))
+        entry = bins_map.setdefault(bucket, {"pred_sum": 0.0, "wins": 0, "count": 0})
+        entry["pred_sum"] += prob
+        entry["wins"] += 1 if won else 0
+        entry["count"] += 1
+
+    calibration_bins = []
+    ece = 0.0
+    total_samples = len(calibrator.history)
+    for bucket in sorted(bins_map.keys()):
+        b = bins_map[bucket]
+        avg_pred = b["pred_sum"] / b["count"]
+        emp_win = b["wins"] / b["count"]
+        if total_samples > 0:
+            ece += (b["count"] / total_samples) * abs(avg_pred - emp_win)
+        calibration_bins.append({
+            "bin": bucket,
+            "avg_predicted": round(avg_pred, 4),
+            "empirical_win_rate": round(emp_win, 4),
+            "count": b["count"],
+        })
+
     return {
         "brier_score": calibrator.get_brier_score(),
-        "calibration_samples": len(calibrator.history),
+        "ece": round(ece, 4),
+        "calibration_prior": 0.50,
+        "confidence_floor": 0.65,
+        "calibration_samples": total_samples,
+        "calibration_bins": calibration_bins,
         "episodic_cases_count": len(vector_store.cases),
         "episodic_cases": [c.model_dump() for c in vector_store.cases[-30:]],
+        "post_mortems": [
+            {
+                "id": pm.id,
+                "position_id": pm.position_id,
+                "instrument": pm.instrument,
+                "realized_pnl": pm.realized_pnl,
+                "won": pm.won,
+                "verdict": pm.verdict,
+                "fee_drag_pct": pm.fee_drag_pct,
+                "mae_ratio": pm.mae_ratio,
+                "mfe_ratio": pm.mfe_ratio,
+                "forecast_prob": pm.forecast_prob,
+                "insight": pm.insight,
+                "created_at": pm.created_at.isoformat() if pm.created_at else None,
+            }
+            for pm in post_mortems
+        ],
         "vetoed_decisions_count": vetoed_count,
         "total_decisions_count": len(all_decisions),
         "counterfactuals": [
@@ -469,18 +578,34 @@ async def get_risk_overview(db: AsyncSession = Depends(get_db)):
     }
 
 
+async def _persist_config(db: AsyncSession, key: str, value: object):
+    existing = await db.execute(select(RuntimeConfigDB).where(RuntimeConfigDB.key == key))
+    row = existing.scalars().first()
+    val_str = str(value)
+    if row:
+        row.value = val_str
+    else:
+        db.add(RuntimeConfigDB(key=key, value=val_str))
+
+
 @router.patch("/risk")
-async def update_risk_config(req: RiskConfigUpdate):
+async def update_risk_config(req: RiskConfigUpdate, db: AsyncSession = Depends(get_db)):
     if req.max_daily_loss_pct is not None and 0.5 <= req.max_daily_loss_pct <= 20.0:
         settings.MAX_DAILY_LOSS_PCT = req.max_daily_loss_pct
+        await _persist_config(db, "MAX_DAILY_LOSS_PCT", req.max_daily_loss_pct)
     if req.max_trade_risk_pct is not None and 0.25 <= req.max_trade_risk_pct <= 10.0:
         settings.MAX_TRADE_RISK_PCT = req.max_trade_risk_pct
+        await _persist_config(db, "MAX_TRADE_RISK_PCT", req.max_trade_risk_pct)
     if req.max_portfolio_drawdown_pct is not None and 1.0 <= req.max_portfolio_drawdown_pct <= 25.0:
         settings.MAX_PORTFOLIO_DRAWDOWN_PCT = req.max_portfolio_drawdown_pct
+        await _persist_config(db, "MAX_PORTFOLIO_DRAWDOWN_PCT", req.max_portfolio_drawdown_pct)
     if req.max_concurrent_positions is not None and 1 <= req.max_concurrent_positions <= 10:
         settings.MAX_CONCURRENT_POSITIONS = req.max_concurrent_positions
+        await _persist_config(db, "MAX_CONCURRENT_POSITIONS", req.max_concurrent_positions)
     if req.min_reward_risk_ratio is not None and 1.0 <= req.min_reward_risk_ratio <= 5.0:
         settings.MIN_REWARD_RISK_RATIO = req.min_reward_risk_ratio
+        await _persist_config(db, "MIN_REWARD_RISK_RATIO", req.min_reward_risk_ratio)
+    await db.commit()
     return {"status": "UPDATED"}
 
 
@@ -610,17 +735,24 @@ async def get_runtime_settings():
 
 
 @router.patch("/settings")
-async def update_runtime_settings(req: SettingsUpdate):
+async def update_runtime_settings(req: SettingsUpdate, db: AsyncSession = Depends(get_db)):
     if req.data_provider is not None and req.data_provider in ("mock", "upstox", "angelone"):
         settings.DATA_PROVIDER = req.data_provider
+        await _persist_config(db, "DATA_PROVIDER", req.data_provider)
     if req.slippage_bps is not None and 0.0 <= req.slippage_bps <= 100.0:
         settings.SLIPPAGE_BPS = req.slippage_bps
+        await _persist_config(db, "SLIPPAGE_BPS", req.slippage_bps)
     if req.brokerage_per_order is not None and 0.0 <= req.brokerage_per_order <= 200.0:
         settings.BROKERAGE_PER_ORDER = req.brokerage_per_order
+        await _persist_config(db, "BROKERAGE_PER_ORDER", req.brokerage_per_order)
     if req.telegram_enabled is not None:
         settings.TELEGRAM_ENABLED = req.telegram_enabled
+        await _persist_config(db, "TELEGRAM_ENABLED", req.telegram_enabled)
     if req.lot_size_nifty is not None and 1 <= req.lot_size_nifty <= 500:
         settings.LOT_SIZE_NIFTY = req.lot_size_nifty
+        await _persist_config(db, "LOT_SIZE_NIFTY", req.lot_size_nifty)
     if req.lot_size_banknifty is not None and 1 <= req.lot_size_banknifty <= 500:
         settings.LOT_SIZE_BANKNIFTY = req.lot_size_banknifty
+        await _persist_config(db, "LOT_SIZE_BANKNIFTY", req.lot_size_banknifty)
+    await db.commit()
     return {"status": "UPDATED"}

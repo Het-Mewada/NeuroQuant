@@ -27,11 +27,16 @@ export interface AccountSummary {
   reserved_margin: number;
   unrealized_pnl: number;
   realized_pnl: number;
+  net_invested_capital?: number;
   open_positions_count: number;
   market_state: string;
   currency: string;
   nifty_spot?: number;
+  nifty_change_pct?: number;
   banknifty_spot?: number;
+  banknifty_change_pct?: number;
+  vix?: number;
+  vix_change_pct?: number;
 }
 
 export interface EngineStatus {
@@ -43,6 +48,8 @@ export interface EngineStatus {
   last_tick_at: string | null;
   market_state: string;
   operational_mode: string;
+  confidence_floor?: number;
+  calibration_prior?: number;
 }
 
 export interface Position {
@@ -160,11 +167,38 @@ export interface EpisodicCase {
   created_at: string;
 }
 
+export interface PostMortemItem {
+  id: string;
+  position_id: string;
+  instrument: string;
+  realized_pnl: number;
+  won: boolean;
+  verdict: string;
+  fee_drag_pct: number;
+  mae_ratio: number;
+  mfe_ratio: number;
+  forecast_prob: number;
+  insight: string;
+  created_at?: string | null;
+}
+
+export interface CalibrationBin {
+  bin: number;
+  avg_predicted: number;
+  empirical_win_rate: number;
+  count: number;
+}
+
 export interface MemoryOverview {
   brier_score: number;
+  ece?: number;
+  calibration_prior?: number;
+  confidence_floor?: number;
   calibration_samples: number;
+  calibration_bins?: CalibrationBin[];
   episodic_cases_count: number;
   episodic_cases: EpisodicCase[];
+  post_mortems?: PostMortemItem[];
   vetoed_decisions_count: number;
   total_decisions_count: number;
   counterfactuals: CounterfactualItem[];

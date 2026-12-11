@@ -222,7 +222,7 @@ export function TerminalScreen({
   const calProb =
     latestDecision?.calibrated_probability ?? latestDecision?.calibrated_prob ?? 0;
   const probPct = Math.max(0, Math.min(100, Math.round(calProb * 100)));
-  const threshold = 0.65;
+  const threshold = engineStatus?.confidence_floor ?? 0.65;
   const edge = calProb - threshold;
   const biasLabel = !latestDecision
     ? 'AWAITING'

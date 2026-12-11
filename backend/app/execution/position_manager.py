@@ -49,8 +49,15 @@ class PositionManager:
             pos.current_price = current_ltp
             if pos.direction == PositionDirection.LONG.value:
                 pos.unrealized_pnl = round((current_ltp - pos.entry_price) * pos.quantity, 2)
+                price_excursion = current_ltp - pos.entry_price
             else:
                 pos.unrealized_pnl = round((pos.entry_price - current_ltp) * pos.quantity, 2)
+                price_excursion = pos.entry_price - current_ltp
+
+            if price_excursion > (pos.max_favorable_excursion or 0.0):
+                pos.max_favorable_excursion = round(price_excursion, 2)
+            if price_excursion < 0 and abs(price_excursion) > (pos.max_adverse_excursion or 0.0):
+                pos.max_adverse_excursion = round(abs(price_excursion), 2)
 
             # 1. Stop-Loss check
             sl_hit = False

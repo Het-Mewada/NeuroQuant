@@ -1,9 +1,8 @@
-import json
 from datetime import datetime
 from sqlalchemy import (
-    Column, String, Float, Integer, DateTime, Text, Boolean, ForeignKey
+    Column, String, Float, Integer, DateTime, Text, Boolean, ForeignKey, text
 )
-from sqlalchemy.orm import declarative_base, relationship
+from sqlalchemy.orm import declarative_base
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from app.core.config import settings
 
@@ -52,6 +51,8 @@ class PositionDB(Base):
     unrealized_pnl = Column(Float, default=0.0)
     realized_pnl = Column(Float, default=0.0)
     total_fees = Column(Float, default=0.0)
+    max_favorable_excursion = Column(Float, default=0.0)
+    max_adverse_excursion = Column(Float, default=0.0)
     status = Column(String(16), default="OPEN", index=True)
     exit_reason = Column(String(128), nullable=True)
     opened_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -122,6 +123,56 @@ class CandleDB(Base):
     open_interest = Column(Integer, default=0)
 
 
+class EquitySnapshotDB(Base):
+    __tablename__ = "equity_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(String(36), nullable=False, index=True)
+    equity = Column(Float, nullable=False)
+    unrealized_pnl = Column(Float, default=0.0)
+    realized_pnl = Column(Float, default=0.0)
+    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class PostMortemDB(Base):
+    __tablename__ = "post_mortem_records"
+
+    id = Column(String(36), primary_key=True)
+    position_id = Column(String(36), nullable=False, index=True)
+    instrument = Column(String(64), nullable=False)
+    realized_pnl = Column(Float, nullable=False)
+    won = Column(Boolean, nullable=False)
+    verdict = Column(String(48), nullable=False)
+    fee_drag_pct = Column(Float, default=0.0)
+    mae_ratio = Column(Float, default=0.0)
+    mfe_ratio = Column(Float, default=0.0)
+    forecast_prob = Column(Float, default=0.5)
+    insight = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class EpisodicMemoryDB(Base):
+    __tablename__ = "episodic_memory"
+
+    case_id = Column(String(36), primary_key=True)
+    instrument = Column(String(64), nullable=False)
+    regime = Column(String(32), nullable=False)
+    features_json = Column(Text, default="[]")
+    action = Column(String(32), nullable=False)
+    outcome_pnl = Column(Float, nullable=False)
+    outcome_won = Column(Boolean, nullable=False)
+    return_r = Column(Float, default=0.0)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class RuntimeConfigDB(Base):
+    __tablename__ = "runtime_config"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 engine = create_async_engine(settings.DATABASE_URL, echo=settings.DEBUG)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
@@ -129,3 +180,14 @@ AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=As
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Idempotent migration for existing SQLite databases missing MFE/MAE columns
+        res = await conn.execute(text("PRAGMA table_info(positions)"))
+        existing_cols = {row[1] for row in res.fetchall()}
+        if "max_favorable_excursion" not in existing_cols:
+            await conn.execute(
+                text("ALTER TABLE positions ADD COLUMN max_favorable_excursion FLOAT DEFAULT 0.0")
+            )
+        if "max_adverse_excursion" not in existing_cols:
+            await conn.execute(
+                text("ALTER TABLE positions ADD COLUMN max_adverse_excursion FLOAT DEFAULT 0.0")
+            )

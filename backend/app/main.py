@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import asyncio
 import json
 import logging
@@ -6,22 +7,35 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 import os
 
 from app.core.config import settings
 from app.core.engine_state import engine_state
-from app.models.database import init_db, AsyncSessionLocal, DecisionDB
+from app.models.database import (
+    init_db,
+    AsyncSessionLocal,
+    AccountDB,
+    DecisionDB,
+    EquitySnapshotDB,
+    EpisodicMemoryDB,
+    PositionDB,
+    PostMortemDB,
+    RuntimeConfigDB,
+)
 from app.models.domain import (
-    Order, OrderSide, OrderType, DecisionAction, InstrumentType
+    Order, OrderSide, OrderType, DecisionAction, InstrumentType, PositionStatus
 )
 from app.data.live_feed import live_feed
 from app.data.aggregator import CandleAggregator
 from app.decision.arbiter import arbiter
+from app.decision.calibration import calibrator
 from app.risk.engine import RiskEngineGate
 from app.risk.formulas import calculate_kelly_position_size
 from app.execution.paper_engine import PaperExecutionEngine
 from app.execution.position_manager import PositionManager
 from app.memory.counterfactual import CounterfactualEngine
+from app.memory.vector_store import vector_store, MemoryCase
 from app.notifications.telegram import notifier
 from app.api.routes import router as api_router
 from app.api.websocket import telemetry_hub
@@ -31,6 +45,51 @@ logger = logging.getLogger("neuroquant.main")
 
 aggregator = CandleAggregator(timeframe_minutes=1)
 background_tasks = set()
+_last_snapshot_at: datetime | None = None
+
+
+async def hydrate_runtime_state():
+    """Loads persisted RuntimeConfigDB, EpisodicMemoryDB, and PostMortemDB rows into memory."""
+    async with AsyncSessionLocal() as session:
+        cfg_res = await session.execute(select(RuntimeConfigDB))
+        for row in cfg_res.scalars().all():
+            if hasattr(settings, row.key):
+                current_val = getattr(settings, row.key)
+                try:
+                    if isinstance(current_val, bool):
+                        setattr(settings, row.key, row.value.lower() == "true")
+                    elif isinstance(current_val, int):
+                        setattr(settings, row.key, int(row.value))
+                    elif isinstance(current_val, float):
+                        setattr(settings, row.key, float(row.value))
+                    else:
+                        setattr(settings, row.key, row.value)
+                except ValueError:
+                    pass
+
+        ep_res = await session.execute(select(EpisodicMemoryDB).order_by(EpisodicMemoryDB.created_at))
+        for c in ep_res.scalars().all():
+            try:
+                feats = json.loads(c.features_json or "[]")
+            except Exception:
+                feats = []
+            vector_store.add_case(
+                MemoryCase(
+                    case_id=c.case_id,
+                    instrument=c.instrument,
+                    regime=c.regime,
+                    features=feats,
+                    action=c.action,
+                    outcome_pnl=c.outcome_pnl,
+                    outcome_won=c.outcome_won,
+                    return_r=c.return_r,
+                    created_at=c.created_at.isoformat() if c.created_at else "",
+                )
+            )
+
+        pm_res = await session.execute(select(PostMortemDB).order_by(PostMortemDB.created_at))
+        for pm in pm_res.scalars().all():
+            calibrator.record_outcome(pm.forecast_prob, pm.won)
 
 
 async def autonomous_trading_engine_loop():
@@ -77,10 +136,40 @@ async def autonomous_trading_engine_loop():
                     "ask": tick.ask,
                     "volume": tick.volume,
                     "vix": live_feed.vix,
+                    "vix_change_pct": live_feed.change_pcts.get("VIX", 0.0),
                     "nifty": live_feed.spots.get("NIFTY", 0.0),
+                    "nifty_change_pct": live_feed.change_pcts.get("NIFTY", 0.0),
                     "banknifty": live_feed.spots.get("BANKNIFTY", 0.0),
+                    "banknifty_change_pct": live_feed.change_pcts.get("BANKNIFTY", 0.0),
                     "timestamp": tick.timestamp.isoformat()
                 })
+
+                # Persist periodic equity snapshot every 30s for historical chart
+                global _last_snapshot_at
+                now_utc = datetime.utcnow()
+                if _last_snapshot_at is None or (now_utc - _last_snapshot_at) >= timedelta(seconds=30):
+                    acc_res = await session.execute(select(AccountDB).where(AccountDB.id == "default_user"))
+                    acc = acc_res.scalars().first()
+                    if acc:
+                        open_res = await session.execute(
+                            select(PositionDB).where(
+                                PositionDB.account_id == "default_user",
+                                PositionDB.status == PositionStatus.OPEN.value,
+                            )
+                        )
+                        open_list = open_res.scalars().all()
+                        unrl = sum(p.unrealized_pnl for p in open_list)
+                        session.add(
+                            EquitySnapshotDB(
+                                account_id="default_user",
+                                equity=round(acc.total_equity + unrl, 2),
+                                unrealized_pnl=round(unrl, 2),
+                                realized_pnl=0.0,
+                                timestamp=now_utc,
+                            )
+                        )
+                        await session.commit()
+                        _last_snapshot_at = now_utc
 
                 # 3. If a 1-minute candle closed, evaluate trading opportunities
                 if closed_candle and not engine_state.emergency_stopped:
@@ -219,6 +308,7 @@ async def lifespan(app: FastAPI):
     # Startup: Initialize Database
     logger.info("Initializing NeuroQuant Database...")
     await init_db()
+    await hydrate_runtime_state()
 
     # Launch autonomous background runner task
     task = asyncio.create_task(autonomous_trading_engine_loop())

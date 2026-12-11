@@ -57,6 +57,7 @@ export default function App() {
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [ledger, setLedger] = useState<LedgerTx[]>([]);
   const [chainVix, setChainVix] = useState<number>(13.8);
+  const [vixChangePct, setVixChangePct] = useState<number>(0);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
@@ -137,10 +138,28 @@ export default function App() {
           });
         }
         if (typeof sData.nifty_spot === 'number' && sData.nifty_spot > 0) {
-          setLiveTick((prev) => ({ ...prev, nse: sData.nifty_spot! }));
+          setLiveTick((prev) => ({
+            ...prev,
+            nse: sData.nifty_spot!,
+            nseDeltaPct:
+              typeof sData.nifty_change_pct === 'number' ? sData.nifty_change_pct : prev.nseDeltaPct,
+          }));
         }
         if (typeof sData.banknifty_spot === 'number' && sData.banknifty_spot > 0) {
-          setLiveTick((prev) => ({ ...prev, bnf: sData.banknifty_spot! }));
+          setLiveTick((prev) => ({
+            ...prev,
+            bnf: sData.banknifty_spot!,
+            bnfDeltaPct:
+              typeof sData.banknifty_change_pct === 'number'
+                ? sData.banknifty_change_pct
+                : prev.bnfDeltaPct,
+          }));
+        }
+        if (typeof sData.vix === 'number' && sData.vix > 0) {
+          setChainVix(sData.vix);
+        }
+        if (typeof sData.vix_change_pct === 'number') {
+          setVixChangePct(sData.vix_change_pct);
         }
       }
 
@@ -183,12 +202,19 @@ export default function App() {
               const d = payload.data;
               setLiveTick((prev) => ({
                 nse: typeof d.nifty === 'number' && d.nifty > 0 ? d.nifty : prev.nse,
-                nseDeltaPct: prev.nseDeltaPct,
+                nseDeltaPct:
+                  typeof d.nifty_change_pct === 'number' ? d.nifty_change_pct : prev.nseDeltaPct,
                 bnf: typeof d.banknifty === 'number' && d.banknifty > 0 ? d.banknifty : prev.bnf,
-                bnfDeltaPct: prev.bnfDeltaPct,
+                bnfDeltaPct:
+                  typeof d.banknifty_change_pct === 'number'
+                    ? d.banknifty_change_pct
+                    : prev.bnfDeltaPct,
               }));
               if (typeof d.vix === 'number') {
                 setChainVix(d.vix);
+              }
+              if (typeof d.vix_change_pct === 'number') {
+                setVixChangePct(d.vix_change_pct);
               }
             } else if (
               eventType === 'DecisionEvaluated' ||
@@ -277,6 +303,7 @@ export default function App() {
               decisions={decisions}
               equityHistory={equityHistory}
               vix={chainVix}
+              vixChangePct={vixChangePct}
               wsConnected={wsConnected}
               onNavigate={setActiveScreen}
             />
@@ -310,7 +337,10 @@ export default function App() {
           )}
 
           {activeScreen === 'decision-intelligence' && (
-            <DecisionIntelligenceScreen decisions={decisions} />
+            <DecisionIntelligenceScreen
+              decisions={decisions}
+              calibrationPrior={engineStatus?.calibration_prior ?? 0.5}
+            />
           )}
 
           {activeScreen === 'market-chain' && (

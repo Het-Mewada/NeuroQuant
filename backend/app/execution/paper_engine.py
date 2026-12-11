@@ -1,13 +1,24 @@
+import json
 import uuid
 from datetime import datetime
 from typing import Optional
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.database import PositionDB, OrderDB
+from app.models.database import (
+    PositionDB,
+    OrderDB,
+    DecisionDB,
+    PostMortemDB,
+    EpisodicMemoryDB,
+)
 from app.models.domain import (
     Order, Position, OrderStatus, PositionStatus, OrderSide, PositionDirection
 )
 from app.risk.formulas import calculate_slippage, calculate_indian_fo_taxes
 from app.execution.ledger import DoubleEntryLedger
+from app.decision.calibration import calibrator
+from app.memory.post_mortem import post_mortem
+from app.memory.vector_store import vector_store, MemoryCase
 
 
 class PaperExecutionEngine:
@@ -203,5 +214,87 @@ class PaperExecutionEngine:
             executed_at=datetime.utcnow()
         )
         self.session.add(exit_order)
+
+        # Post-Mortem Attribution, Calibration Outcome & Episodic Memory
+        mfe = float(position.max_favorable_excursion or 0.0)
+        mae = float(position.max_adverse_excursion or 0.0)
+        if mfe == 0.0 and net_pnl > 0:
+            mfe = abs(fill_price - position.entry_price)
+        if mae == 0.0 and net_pnl < 0:
+            mae = abs(fill_price - position.entry_price)
+
+        pm = post_mortem.analyze_trade(position, mae, mfe)
+
+        # Lookup entry decision to recover calibrated forecast probability and features
+        forecast_prob = 0.50
+        regime = "UNKNOWN"
+        feature_vec = []
+        entry_ord_res = await self.session.execute(
+            select(OrderDB).where(OrderDB.position_id == position.id)
+        )
+        entry_order = entry_ord_res.scalars().first()
+        if entry_order and entry_order.decision_id:
+            dec_res = await self.session.execute(
+                select(DecisionDB).where(DecisionDB.id == entry_order.decision_id)
+            )
+            dec = dec_res.scalars().first()
+            if dec:
+                forecast_prob = float(dec.calibrated_probability)
+                regime = dec.regime
+                try:
+                    f_dict = json.loads(dec.features_json or "{}")
+                    feature_vec = [float(v) for v in f_dict.values() if isinstance(v, (int, float))]
+                except Exception:
+                    feature_vec = []
+
+        won = bool(pm["won"])
+        calibrator.record_outcome(forecast_prob, won)
+
+        risk_dist = max(0.05, abs(position.entry_price - position.stop_loss) * position.quantity)
+        return_r = round(net_pnl / risk_dist, 2)
+
+        pm_db = PostMortemDB(
+            id=str(uuid.uuid4()),
+            position_id=position.id,
+            instrument=position.instrument,
+            realized_pnl=net_pnl,
+            won=won,
+            verdict=pm["verdict"],
+            fee_drag_pct=pm["fee_drag_pct"],
+            mae_ratio=pm["mae_ratio"],
+            mfe_ratio=pm["mfe_ratio"],
+            forecast_prob=forecast_prob,
+            insight=pm["insight"],
+        )
+        self.session.add(pm_db)
+
+        case_id = str(uuid.uuid4())
+        created_iso = datetime.utcnow().isoformat()
+        vector_store.add_case(
+            MemoryCase(
+                case_id=case_id,
+                instrument=position.instrument,
+                regime=regime,
+                features=feature_vec,
+                action=position.direction,
+                outcome_pnl=net_pnl,
+                outcome_won=won,
+                return_r=return_r,
+                created_at=created_iso,
+            )
+        )
+        self.session.add(
+            EpisodicMemoryDB(
+                case_id=case_id,
+                instrument=position.instrument,
+                regime=regime,
+                features_json=json.dumps(feature_vec),
+                action=position.direction,
+                outcome_pnl=net_pnl,
+                outcome_won=won,
+                return_r=return_r,
+            )
+        )
+
         await self.session.commit()
         return exit_order

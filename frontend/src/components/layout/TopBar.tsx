@@ -77,10 +77,10 @@ export function TopBar({
           />
         </svg>
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0">
-          <span className="hidden sm:inline font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+          <span className="hidden xl:inline font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
             Workspace
           </span>
-          <span className="hidden sm:inline text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+          <span className="hidden xl:inline text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
             /
           </span>
           <h1 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
@@ -90,12 +90,12 @@ export function TopBar({
       </div>
 
       {/* Center: Live Index Tickers & Market Status */}
-      <div className="hidden lg:flex items-center gap-gutter-md xl:gap-gutter-lg shrink-0">
-        <div className="flex items-center gap-gutter-sm shrink-0">
+      <div className="hidden lg:flex items-center gap-gutter-sm xl:gap-gutter-md min-w-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span className="font-label text-label-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
             NIFTY 50
           </span>
-          <span className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
+          <span className="font-mono text-mono-sm xl:text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
             {niftySpot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
           <span
@@ -112,11 +112,11 @@ export function TopBar({
 
         <span className="h-3.5 w-px bg-light-border dark:bg-dark-border shrink-0" aria-hidden="true" />
 
-        <div className="flex items-center gap-gutter-sm shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span className="font-label text-label-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
             BANK NIFTY
           </span>
-          <span className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
+          <span className="font-mono text-mono-sm xl:text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
             {bankNiftySpot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
           <span
@@ -131,9 +131,9 @@ export function TopBar({
           </span>
         </div>
 
-        <span className="h-3.5 w-px bg-light-border dark:bg-dark-border shrink-0" aria-hidden="true" />
+        <span className="hidden xl:inline-block h-3.5 w-px bg-light-border dark:bg-dark-border shrink-0" aria-hidden="true" />
 
-        <div className="flex items-center gap-gutter-sm shrink-0">
+        <div className="hidden xl:flex items-center gap-1.5 shrink-0">
           <span role="status" className="inline-flex items-center gap-1.5 shrink-0">
             <span
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -159,15 +159,15 @@ export function TopBar({
       </div>
 
       {/* Right: Command Palette, Notifications, Theme Switcher */}
-      <div className="flex items-center gap-gutter-sm">
+      <div className="flex items-center gap-gutter-sm shrink-0">
         <button
           type="button"
           onClick={onOpenCommandPalette}
           aria-label="Open command palette"
-          className="hidden sm:inline-flex items-center gap-gutter-sm px-2.5 h-8 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change"
+          className="hidden sm:inline-flex items-center gap-1.5 px-2 h-8 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change"
         >
           <Search className="w-3.5 h-3.5" />
-          <span className="font-body text-body-sm">Search</span>
+          <span className="hidden xl:inline font-body text-body-sm">Search</span>
           <kbd className="font-mono text-mono-sm px-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
             ⌘K
           </kbd>

@@ -348,20 +348,20 @@ export function TradingCandlestickChart({
   return (
     <section aria-label="Market Candlestick Workspace" className={containerClass}>
       {/* Instrument & Timeframe Header */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-border dark:border-dark-border">
-        <div className="flex flex-wrap items-center gap-gutter-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-gutter-sm border-b border-light-border dark:border-dark-border">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <select
             aria-label="Select instrument"
             value={selectedInstrument}
             onChange={(e) => onChangeInstrument(e.target.value as 'NIFTY' | 'BANKNIFTY')}
-            className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface py-1.5 pl-3 pr-8 focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
+            className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface py-1 pl-2.5 pr-7 focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
           >
-            <option value="NIFTY">NIFTY 50 INDEX</option>
-            <option value="BANKNIFTY">BANK NIFTY INDEX</option>
+            <option value="NIFTY">NIFTY 50</option>
+            <option value="BANKNIFTY">BANK NIFTY</option>
           </select>
 
-          <div className="flex items-baseline gap-gutter-sm">
-            <span className="font-mono text-headline-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
+          <div className="flex items-baseline gap-2 whitespace-nowrap">
+            <span className="font-mono text-title-md md:text-headline-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
               {lastClose.toLocaleString('en-IN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
@@ -380,18 +380,18 @@ export function TradingCandlestickChart({
             </span>
           </div>
 
-          <span className="font-mono text-[11px] px-2 py-0.5 rounded-sm bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-            {isMarketOpen ? `Next ${interval} bar: ${countdownText}` : `Session ${marketState}`}
+          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary whitespace-nowrap">
+            {isMarketOpen ? `Next ${interval}: ${countdownText}` : marketState}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-gutter-sm">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               aria-pressed={showVwap}
               onClick={() => setShowVwap((v) => !v)}
-              className={`px-2 py-1 rounded-sm border font-mono text-mono-sm ${
+              className={`px-2 py-0.5 rounded-sm border font-mono text-[11px] ${
                 showVwap
                   ? 'border-light-primary dark:border-dark-primary bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle'
                   : 'border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
@@ -403,7 +403,7 @@ export function TradingCandlestickChart({
               type="button"
               aria-pressed={showEma}
               onClick={() => setShowEma((v) => !v)}
-              className={`px-2 py-1 rounded-sm border font-mono text-mono-sm ${
+              className={`px-2 py-0.5 rounded-sm border font-mono text-[11px] ${
                 showEma
                   ? 'border-light-warning dark:border-dark-warning bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle'
                   : 'border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
@@ -415,7 +415,7 @@ export function TradingCandlestickChart({
               type="button"
               aria-pressed={showRegime}
               onClick={() => setShowRegime((v) => !v)}
-              className={`px-2 py-1 rounded-sm border font-mono text-mono-sm ${
+              className={`px-2 py-0.5 rounded-sm border font-mono text-[11px] ${
                 showRegime
                   ? 'border-light-primary dark:border-dark-primary bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle'
                   : 'border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
@@ -437,7 +437,7 @@ export function TradingCandlestickChart({
                 role="tab"
                 aria-selected={interval === tf}
                 onClick={() => onChangeInterval(tf)}
-                className={`px-2 py-1 rounded-sm font-mono text-mono-sm ${
+                className={`px-1.5 py-0.5 rounded-sm font-mono text-[11px] ${
                   interval === tf
                     ? 'bg-light-surface dark:bg-dark-surface-elevated text-light-on-surface dark:text-dark-on-surface'
                     : 'text-light-on-surface-secondary dark:text-dark-on-surface-secondary'

@@ -265,7 +265,7 @@ export default function App() {
         marketState={summary?.market_state ?? 'Connecting'}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 pb-24 md:pb-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden pb-24 md:pb-0">
         <TopBar
           activeScreen={activeScreen}
           niftySpot={liveTick.nse}
@@ -304,7 +304,7 @@ export default function App() {
           </span>
         </div>
 
-        <main className="flex-1 p-gutter-md lg:p-gutter-lg max-w-[1600px] w-full mx-auto flex flex-col gap-gutter-lg">
+        <main className="flex-1 p-gutter-md lg:p-gutter-lg max-w-[1600px] w-full min-w-0 mx-auto flex flex-col gap-gutter-lg">
           {activeScreen === 'overview' && (
             <OverviewScreen
               summary={summary}

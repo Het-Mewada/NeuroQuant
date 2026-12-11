@@ -394,7 +394,7 @@ export function TerminalScreen({
 
       {/* Primary Cockpit: Equal-Height 8-Col Chart + 4-Col AI Intelligence Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
-        <div className="lg:col-span-8 flex flex-col">
+        <div className="lg:col-span-8 min-w-0 flex flex-col">
           <TradingCandlestickChart
             selectedInstrument={selectedInstrument}
             onChangeInstrument={setSelectedInstrument}
@@ -416,7 +416,7 @@ export function TerminalScreen({
         {/* Right 4 Columns: Adjacent AI Intelligence Panel */}
         <aside
           aria-label="AI Quantitative Intelligence"
-          className="lg:col-span-4 h-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
+          className="lg:col-span-4 min-w-0 h-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
         >
           <header className="flex items-center justify-between pb-gutter-sm border-b border-light-border dark:border-dark-border">
             <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">

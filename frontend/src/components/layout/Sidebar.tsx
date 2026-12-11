@@ -60,41 +60,48 @@ export function Sidebar({
     >
       <div className="flex flex-col">
         {/* Brand & Collapse Toggle */}
-        <div className="h-12 px-gutter-md flex items-center justify-between border-b border-light-border dark:border-dark-border">
-          <button
-            type="button"
-            onClick={() => onSelectScreen('overview')}
-            className="flex items-center gap-gutter-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary rounded-sm text-left"
-          >
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0 text-light-primary dark:text-dark-primary"
+        <div
+          className={`h-12 flex items-center border-b border-light-border dark:border-dark-border ${
+            collapsed ? 'justify-center px-2' : 'justify-between px-gutter-md'
+          }`}
+        >
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => onSelectScreen('overview')}
+              className="flex items-center gap-gutter-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary rounded-sm text-left"
             >
-              <rect x="2.5" y="2.5" width="19" height="19" rx="4" stroke="currentColor" strokeWidth="1.75" />
-              <path
-                d="M7 15.5L10.5 11L13.5 13.5L17 8.5"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="17" cy="8.5" r="1.5" fill="currentColor" />
-            </svg>
-            {!collapsed && (
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className="shrink-0 text-light-primary dark:text-dark-primary"
+              >
+                <rect x="2.5" y="2.5" width="19" height="19" rx="4" stroke="currentColor" strokeWidth="1.75" />
+                <path
+                  d="M7 15.5L10.5 11L13.5 13.5L17 8.5"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle cx="17" cy="8.5" r="1.5" fill="currentColor" />
+              </svg>
               <span className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface tracking-tight">
                 NeuroQuant
               </span>
-            )}
-          </button>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:bg-light-surface-secondary dark:hover:bg-dark-surface-secondary transition-colors duration-state-change"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={`rounded-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:bg-light-surface-secondary dark:hover:bg-dark-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change flex items-center justify-center ${
+              collapsed ? 'w-9 h-9' : 'p-1.5'
+            }`}
           >
             {collapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -105,12 +112,22 @@ export function Sidebar({
         </div>
 
         {/* Navigation Groups */}
-        <nav aria-label="Primary Navigation" className="p-gutter-sm flex flex-col gap-gutter-md">
-          {GROUPS.map((group) => {
+        <nav
+          aria-label="Primary Navigation"
+          className={`p-gutter-sm flex flex-col ${collapsed ? 'gap-1' : 'gap-gutter-md'}`}
+        >
+          {GROUPS.map((group, groupIdx) => {
             const items = NAV_ITEMS.filter((item) => item.group === group);
             return (
               <div key={group} className="flex flex-col gap-0.5">
-                {!collapsed && (
+                {collapsed ? (
+                  groupIdx > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="w-6 mx-auto my-1.5 border-t border-light-border dark:border-dark-border"
+                    />
+                  )
+                ) : (
                   <span className="px-gutter-sm py-gutter-xs font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                     {group}
                   </span>
@@ -125,7 +142,11 @@ export function Sidebar({
                       onClick={() => onSelectScreen(item.id)}
                       aria-current={active ? 'page' : undefined}
                       title={collapsed ? item.label : undefined}
-                      className={`flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-sm font-label text-label-lg transition-colors duration-state-change text-left ${
+                      className={`flex items-center rounded-sm font-label text-label-lg transition-colors duration-state-change ${
+                        collapsed
+                          ? 'w-9 h-9 mx-auto justify-center p-0'
+                          : 'gap-gutter-sm px-gutter-sm py-2 text-left'
+                      } ${
                         active
                           ? 'bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle'
                           : 'text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:bg-light-surface-secondary dark:hover:bg-dark-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -148,7 +169,21 @@ export function Sidebar({
 
       {/* Sidebar Bottom System Health & Profile */}
       <div className="p-gutter-sm border-t border-light-border dark:border-dark-border flex flex-col gap-gutter-sm">
-        {!collapsed && (
+        {collapsed ? (
+          <div
+            title={`Telemetry: ${wsConnected ? 'WS Live' : 'Polling'} · Market: ${marketState || 'Connecting'} · Paper`}
+            className="w-9 h-9 mx-auto rounded bg-light-surface-secondary dark:bg-dark-surface-secondary flex flex-col items-center justify-center gap-1"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                wsConnected
+                  ? 'bg-light-profit dark:bg-dark-profit'
+                  : 'bg-light-warning dark:bg-dark-warning'
+              }`}
+            />
+            <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary" />
+          </div>
+        ) : (
           <div className="px-gutter-sm py-gutter-sm rounded bg-light-surface-secondary dark:bg-dark-surface-secondary flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
@@ -185,9 +220,14 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => onSelectScreen('settings')}
-          className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-secondary dark:hover:bg-dark-surface-secondary transition-colors duration-state-change text-left"
+          title={collapsed ? 'Quant Desk · Paper Account' : undefined}
+          className={`flex items-center rounded-sm hover:bg-light-surface-secondary dark:hover:bg-dark-surface-secondary transition-colors duration-state-change ${
+            collapsed
+              ? 'w-9 h-9 mx-auto justify-center p-0'
+              : 'justify-between gap-gutter-sm px-gutter-sm py-2 text-left'
+          }`}
         >
-          <div className="flex items-center gap-gutter-sm min-w-0">
+          <div className={`flex items-center min-w-0 ${collapsed ? 'justify-center' : 'gap-gutter-sm'}`}>
             <div className="w-7 h-7 rounded-sm bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle flex items-center justify-center shrink-0 font-label text-label-sm">
               NQ
             </div>

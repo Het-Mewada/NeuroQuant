@@ -36,6 +36,7 @@ export function CapitalLedgerScreen({
   const [modalMode, setModalMode] = useState<'deposit' | 'withdraw' | null>(null);
   const [amountInput, setAmountInput] = useState('50000');
   const [submitting, setSubmitting] = useState(false);
+  const capitalActionLabel = modalMode === 'deposit' ? 'Record Deposit' : 'Record Withdrawal';
 
   const totals = useMemo(() => {
     let deposits = 0;
@@ -79,7 +80,7 @@ export function CapitalLedgerScreen({
     if (!modalMode) return;
     const amt = Number(amountInput);
     if (!Number.isFinite(amt) || amt <= 0) {
-      onNotify('error', 'Enter a valid positive virtual amount.');
+      onNotify('error', 'Enter an amount greater than zero.');
       return;
     }
     setSubmitting(true);
@@ -95,7 +96,7 @@ export function CapitalLedgerScreen({
       } else {
         onNotify(
           'success',
-          `${modalMode === 'deposit' ? 'Deposited' : 'Withdrew'} ${formatINR(amt)} virtual capital.`
+          `${modalMode === 'deposit' ? 'Deposit' : 'Withdrawal'} of ${formatINR(amt)} recorded in the ledger.`
         );
         setModalMode(null);
         await onRefresh();
@@ -109,21 +110,16 @@ export function CapitalLedgerScreen({
 
   return (
     <div className="flex flex-col gap-gutter-md">
-      {/* Virtual Capital Account Summary */}
+      {/* Capital Account Summary */}
       <section
-        aria-label="Virtual Capital Summary"
+        aria-label="Capital Account Summary"
         className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md">
           <div className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-gutter-sm">
-              <span className="font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Virtual Account Balance
-              </span>
-              <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle">
-                PAPER CAPITAL · NOT REAL FUNDS
-              </span>
-            </div>
+            <span className="font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+              Account Equity
+            </span>
             <span className="font-display text-display-lg-mobile md:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
               {formatINR(summary?.total_equity ?? 500000)}
             </span>
@@ -139,7 +135,7 @@ export function CapitalLedgerScreen({
               className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 transition-colors duration-state-change"
             >
               <Plus className="w-4 h-4" />
-              <span>Deposit Virtual Capital</span>
+              <span>Record Deposit</span>
             </button>
             <button
               type="button"
@@ -150,7 +146,7 @@ export function CapitalLedgerScreen({
               className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors duration-state-change"
             >
               <ArrowUpRight className="w-4 h-4" />
-              <span>Withdraw Virtual Capital</span>
+              <span>Record Withdrawal</span>
             </button>
           </div>
         </div>
@@ -225,8 +221,8 @@ export function CapitalLedgerScreen({
           className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-body text-body-sm text-light-on-surface dark:text-dark-on-surface py-1.5 pl-3 pr-8"
         >
           <option value="ALL">All Types</option>
-          <option value="DEPOSIT">Virtual Deposit</option>
-          <option value="WITHDRAWAL">Virtual Withdrawal</option>
+          <option value="DEPOSIT">Deposit</option>
+          <option value="WITHDRAWAL">Withdrawal</option>
           <option value="MARGIN">Margin Lock / Release</option>
           <option value="PNL">Realised P&amp;L / Fees</option>
         </select>
@@ -295,7 +291,7 @@ export function CapitalLedgerScreen({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={modalMode === 'deposit' ? 'Deposit Virtual Capital' : 'Withdraw Virtual Capital'}
+          aria-label={capitalActionLabel}
           onClick={() => setModalMode(null)}
           className="fixed inset-0 z-50 flex items-center justify-center px-gutter-md bg-dark-background/70"
         >
@@ -306,7 +302,7 @@ export function CapitalLedgerScreen({
           >
             <header className="flex items-center justify-between">
               <h3 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                {modalMode === 'deposit' ? 'Deposit Virtual Capital' : 'Withdraw Virtual Capital'}
+                {capitalActionLabel}
               </h3>
               <button
                 type="button"
@@ -323,7 +319,7 @@ export function CapitalLedgerScreen({
                 htmlFor="cap-amount"
                 className="font-label text-label-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
               >
-                Amount (INR · Paper Capital Only)
+                Ledger Amount (INR)
               </label>
               <input
                 id="cap-amount"
@@ -349,7 +345,7 @@ export function CapitalLedgerScreen({
                 disabled={submitting}
                 className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg disabled:opacity-60"
               >
-                {submitting ? 'Settling...' : 'Confirm'}
+                {submitting ? 'Posting...' : 'Post to Ledger'}
               </button>
             </div>
           </form>

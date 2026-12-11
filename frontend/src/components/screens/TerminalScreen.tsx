@@ -340,9 +340,6 @@ export function TerminalScreen({
               />
               <span className="font-label text-label-sm">{statusLabel}</span>
             </span>
-            <span className="font-label text-label-sm px-2 py-1 rounded-sm bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle shrink-0">
-              SIMULATED PAPER
-            </span>
           </div>
           <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
             {isStopped
@@ -573,7 +570,7 @@ export function TerminalScreen({
         </header>
         {orders.length === 0 ? (
           <div className="py-6 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-            No simulated orders submitted yet.
+            No orders submitted yet.
           </div>
         ) : (
           <div className="overflow-x-auto">

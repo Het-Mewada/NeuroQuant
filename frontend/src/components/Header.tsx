@@ -167,7 +167,7 @@ export function Header({
                 border: '1px solid var(--border-subtle)',
               }}
             >
-              NSE Paper
+              NSE Derivatives
             </span>
           </div>
         </div>

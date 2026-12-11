@@ -24,7 +24,7 @@ interface OverviewScreenProps {
 type ChartRange = '1D' | '1W' | '1M' | '3M' | 'ALL';
 
 const BACKEND_HTTP = window.location.origin;
-const DEFAULT_PAPER_CAPITAL = 500000;
+const DEFAULT_INITIAL_CAPITAL = 500000;
 
 function formatShortTime(ts?: string | null): string {
   if (!ts) return '—';
@@ -98,7 +98,7 @@ export function OverviewScreen({
     };
   }, [range]);
 
-  const investedCapital = summary?.net_invested_capital ?? DEFAULT_PAPER_CAPITAL;
+  const investedCapital = summary?.net_invested_capital ?? DEFAULT_INITIAL_CAPITAL;
   const totalEquity = summary?.total_equity ?? investedCapital;
   const availableCash = summary?.available_cash ?? investedCapital;
   const reservedMargin = summary?.reserved_margin ?? 0;
@@ -219,14 +219,9 @@ export function OverviewScreen({
         <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-gutter-lg">
           {/* Dominant Equity Focal Point */}
           <div className="flex flex-col gap-gutter-xs">
-            <div className="flex flex-wrap items-center gap-gutter-sm">
-              <span className="font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Total Virtual Equity
-              </span>
-              <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle">
-                Simulated · Paper Capital
-              </span>
-            </div>
+            <span className="font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+              Total Equity
+            </span>
             <div className="flex flex-wrap items-baseline gap-gutter-md">
               <span className="font-display text-display-lg-mobile md:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
                 {formatINR(totalEquity)}
@@ -721,14 +716,14 @@ export function OverviewScreen({
           )}
         </section>
 
-        {/* Recent Simulated Trades Table */}
+        {/* Recent Trades Table */}
         <section
-          aria-label="Recent Simulated Trades"
+          aria-label="Recent Trades"
           className="lg:col-span-4 bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
         >
           <header className="flex items-center justify-between">
             <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-              Recent Simulated Trades
+              Recent Trades
             </h2>
             <button
               type="button"
@@ -741,7 +736,7 @@ export function OverviewScreen({
 
           {recentTrades.length === 0 ? (
             <div className="py-8 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              No simulated trades recorded yet.
+              No trades recorded yet.
             </div>
           ) : (
             <div className="overflow-x-auto -mx-gutter-md px-gutter-md">

@@ -29,16 +29,16 @@ export function LedgerPanel({ ledger, onCapitalAction }: LedgerPanelProps) {
 
   return (
     <div className="nq-split-grid">
-      {/* Virtual Capital Controls */}
+      {/* Capital Controls */}
       <form className="nq-card" style={{ padding: '22px' }} onSubmit={handleSubmit}>
         <h2
           className="font-display"
           style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)' }}
         >
-          Virtual Capital Desk
+          Capital Adjustments
         </h2>
         <p style={{ margin: '4px 0 18px', fontSize: '12px', color: 'var(--text-tertiary)' }}>
-          Double-entry simulated INR account funding & margin sweeps
+          Record deposits and withdrawals in the INR ledger.
         </p>
 
         {/* Deposit / Withdraw Switcher */}
@@ -187,10 +187,10 @@ export function LedgerPanel({ ledger, onCapitalAction }: LedgerPanelProps) {
           }}
         >
           {submitting
-            ? 'Processing...'
+            ? 'Posting...'
             : mode === 'deposit'
-              ? 'Deposit Virtual Capital'
-              : 'Withdraw Virtual Capital'}
+              ? 'Record Deposit'
+              : 'Record Withdrawal'}
         </button>
       </form>
 

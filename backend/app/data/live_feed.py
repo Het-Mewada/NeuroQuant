@@ -308,7 +308,7 @@ class LiveMarketDataFeed:
 
     async def stream_ticks(self, live_interval_seconds: float = 2.0) -> AsyncGenerator[Tick, None]:
         self.is_running = True
-        logger.info("LiveMarketDataFeed initialized: Zero mock data mode active.")
+        logger.info("Live market data feed initialized.")
 
         self.fetch_real_prices()
 

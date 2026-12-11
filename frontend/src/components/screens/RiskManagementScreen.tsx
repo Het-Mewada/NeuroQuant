@@ -309,23 +309,18 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
         </section>
       </div>
 
-      {/* Counterfactual Shadow Engine */}
+      {/* Counterfactual Risk Analysis */}
       <section
-        aria-label="Counterfactual Shadow Engine"
+        aria-label="Counterfactual Risk Analysis"
         className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md pb-gutter-sm border-b border-light-border dark:border-dark-border">
           <div className="flex flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-gutter-sm">
-              <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                Counterfactual Shadow Engine
-              </h2>
-              <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle">
-                HYPOTHETICAL · NOT REALISED
-              </span>
-            </div>
+            <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
+              Counterfactual Risk Analysis
+            </h2>
             <p className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Tracks simulated market trajectories of vetoed setups to measure whether risk gates add net filtering edge.
+              Tracks how rejected setups would have performed to measure the impact of the risk filters.
             </p>
           </div>
 

@@ -97,7 +97,7 @@ export function PortfolioHero({
                 color: 'var(--text-tertiary)',
               }}
             >
-              Total Virtual Equity
+              Total Equity
             </span>
             <div
               className="font-display tabular-nums"
@@ -144,7 +144,7 @@ export function PortfolioHero({
               color: 'var(--text-tertiary)',
             }}
           >
-            <span>{ledgerCount > 0 ? `${ledgerCount} ledger entries synced` : 'Simulated INR portfolio'}</span>
+            <span>{ledgerCount} ledger entries</span>
             <span className="font-mono tabular-nums" style={{ color: 'var(--text-secondary)' }}>
               {marginPct}% margin deployed
             </span>

@@ -21,7 +21,7 @@ class TelegramNotifier:
     async def send_message(self, text: str) -> bool:
         if not self.enabled or not self.token or not self.chat_id:
             # Fallback: log to console
-            logger.info(f"[NOTIFIER SIMULATED] {text}")
+            logger.info(f"[LOCAL NOTIFICATION] {text}")
             return True
 
         payload = {
@@ -48,7 +48,7 @@ class TelegramNotifier:
         rationale: str
     ):
         msg = (
-            f"🚀 *TRADE ENTERED (SIMULATED)*\n"
+            f"🚀 *NEUROQUANT · ENTRY FILL*\n"
             f"• *Instrument:* `{instrument}`\n"
             f"• *Side:* `{side}` | *Qty:* `{quantity}`\n"
             f"• *Entry:* ₹{entry_price:,.2f}\n"
@@ -67,7 +67,7 @@ class TelegramNotifier:
     ):
         emoji = "✅" if realized_pnl > 0 else "🛑"
         msg = (
-            f"{emoji} *TRADE CLOSED*\n"
+            f"{emoji} *NEUROQUANT · POSITION CLOSED*\n"
             f"• *Instrument:* `{instrument}`\n"
             f"• *Net Realized P&L:* ₹{realized_pnl:+,.2f}\n"
             f"• *Taxes & Fees:* ₹{fees:,.2f}\n"

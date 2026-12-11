@@ -120,14 +120,9 @@ export function PerformanceAnalyticsScreen({ closedPositions }: PerformanceAnaly
     <div className="flex flex-col gap-gutter-md">
       {/* Filter Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
-        <div className="flex items-center gap-gutter-sm">
-          <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle">
-            SIMULATED RETURNS · REAL EXECUTION LEDGER
-          </span>
-          <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-            {analytics?.total_closed_trades ?? 0} Closed Trades
-          </span>
-        </div>
+        <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+          {analytics?.total_closed_trades ?? 0} Closed Trades
+        </span>
         <select
           aria-label="Instrument filter"
           value={instFilter}

@@ -171,7 +171,7 @@ export function Sidebar({
       <div className="p-gutter-sm border-t border-light-border dark:border-dark-border flex flex-col gap-gutter-sm">
         {collapsed ? (
           <div
-            title={`Telemetry: ${wsConnected ? 'WS Live' : 'Polling'} · Market: ${marketState || 'Connecting'} · Paper`}
+            title={`Telemetry: ${wsConnected ? 'WS Live' : 'Polling'} · Market: ${marketState || 'Connecting'}`}
             className="w-9 h-9 mx-auto rounded bg-light-surface-secondary dark:bg-dark-surface-secondary flex flex-col items-center justify-center gap-1"
           >
             <span
@@ -209,18 +209,13 @@ export function Sidebar({
                 {marketState || 'Connecting'}
               </span>
             </div>
-            <div className="pt-1 mt-0.5 border-t border-light-border dark:border-dark-border flex items-center justify-between">
-              <span className="font-label text-label-sm text-light-on-warning-subtle dark:text-dark-on-warning-subtle">
-                PAPER ENVIRONMENT
-              </span>
-            </div>
           </div>
         )}
 
         <button
           type="button"
           onClick={() => onSelectScreen('settings')}
-          title={collapsed ? 'Quant Desk · Paper Account' : undefined}
+          title={collapsed ? 'Quant Desk · Workspace Settings' : undefined}
           className={`flex items-center rounded-sm hover:bg-light-surface-secondary dark:hover:bg-dark-surface-secondary transition-colors duration-state-change ${
             collapsed
               ? 'w-9 h-9 mx-auto justify-center p-0'
@@ -237,7 +232,7 @@ export function Sidebar({
                   Quant Desk
                 </span>
                 <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary truncate">
-                  Paper Account
+                  Workspace Settings
                 </span>
               </div>
             )}

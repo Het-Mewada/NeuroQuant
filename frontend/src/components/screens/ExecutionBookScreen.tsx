@@ -121,7 +121,7 @@ export function ExecutionBookScreen({
         const err = await res.json().catch(() => ({}));
         onNotify('error', err.detail || 'Failed to exit position');
       } else {
-        onNotify('success', 'Simulated position closed and settled to ledger.');
+        onNotify('success', 'Position closed and settled in the ledger.');
         setSelectedPos(null);
         await onRefresh();
       }
@@ -206,9 +206,6 @@ export function ExecutionBookScreen({
               {formatINR(closedNet)}
             </span>
           </div>
-          <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle">
-            SIMULATED EXECUTION
-          </span>
         </div>
       </div>
 
@@ -264,7 +261,7 @@ export function ExecutionBookScreen({
               <div className="flex items-center gap-gutter-sm">
                 <span className="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary" />
                 <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                  No Simulated Trades Match Active Filters
+                  No trades match the selected filters
                 </h2>
               </div>
               <p className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
@@ -416,7 +413,7 @@ export function ExecutionBookScreen({
         >
           {filteredOrders.length === 0 ? (
             <div className="p-gutter-lg text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              No simulated orders recorded yet.
+              No orders recorded yet.
             </div>
           ) : (
             <div className="overflow-x-auto">

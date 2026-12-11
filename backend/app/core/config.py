@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     )
 
     # Project metadata
-    PROJECT_NAME: str = "NeuroQuant Autonomous Paper Trading Engine"
+    PROJECT_NAME: str = "NeuroQuant Autonomous Trading Engine"
     VERSION: str = "1.0.0"
     DEBUG: bool = False
 

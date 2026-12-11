@@ -153,7 +153,7 @@ export function SettingsScreen({
                   <input
                     type="text"
                     readOnly
-                    value={settingsData?.project_name ?? 'NeuroQuant Paper Engine'}
+                    value={settingsData?.project_name ?? 'NeuroQuant Autonomous Trading Engine'}
                     className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary px-3 py-1.5"
                   />
                 </div>
@@ -267,7 +267,7 @@ export function SettingsScreen({
                   onChange={(e) => setDataProvider(e.target.value)}
                   className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface px-2.5 py-1.5"
                 >
-                  <option value="mock">Yahoo Live / Sim</option>
+                  <option value="mock">Yahoo Finance</option>
                   <option value="upstox">Upstox</option>
                   <option value="angelone">Angel One</option>
                 </select>
@@ -304,7 +304,7 @@ export function SettingsScreen({
           {/* Risk Limits */}
           <section aria-label="Operational Risk Limits" className="p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md">
             <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-              Risk Limits (Paper Guardrails)
+              Risk Limits
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
               <div className="flex flex-col gap-1">
@@ -404,10 +404,10 @@ export function SettingsScreen({
               </div>
               <div className="py-2 flex justify-between">
                 <dt className="font-body text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                  Execution Environment
+                  Order Execution
                 </dt>
-                <dd className="text-light-warning dark:text-dark-warning">
-                  {settingsData?.operational_mode.toUpperCase() ?? 'PAPER'} Trading Only (Locked)
+                <dd className="text-light-on-surface dark:text-dark-on-surface">
+                  Internal Fill Model
                 </dd>
               </div>
             </dl>

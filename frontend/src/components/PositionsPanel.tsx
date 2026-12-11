@@ -92,7 +92,7 @@ export function PositionsPanel({
             className="font-display"
             style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)' }}
           >
-            Simulated Execution Book
+            Execution Book
           </h2>
 
           {/* Segmented View Toggle */}
@@ -196,8 +196,8 @@ export function PositionsPanel({
                   lineHeight: 1.6,
                 }}
               >
-                No open positions right now. The autonomous arbiter evaluates 1-minute candle closes and opens paper
-                contracts only when calibrated probability and Kelly sizing clear the Risk Gate.
+                No open positions right now. The engine evaluates each 1-minute candle close and opens positions
+                when the setup passes the risk checks.
               </p>
             </div>
           ) : (
@@ -314,7 +314,7 @@ export function PositionsPanel({
         <>
           {closedPositions.length === 0 ? (
             <div style={{ padding: '56px 24px', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '13px' }}>
-              No closed paper trades recorded yet in this database session.
+              No closed trades recorded yet.
             </div>
           ) : (
             <div className="nq-table-wrap">

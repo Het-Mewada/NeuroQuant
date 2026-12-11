@@ -12,6 +12,8 @@ from app.core.engine_state import engine_state
 from app.core.state_machine import market_lifecycle
 from app.data.live_feed import live_feed
 from app.decision.calibration import calibrator
+from app.decision.patterns import pattern_detector
+from app.models.domain import Candle
 from app.execution.ledger import DoubleEntryLedger
 from app.execution.paper_engine import PaperExecutionEngine
 from app.execution.position_manager import PositionManager
@@ -452,6 +454,46 @@ async def get_market_candles(instrument: str = "NIFTY", interval: str = "5m", li
         "spot": live_feed.spots.get(inst, 0.0),
         "vix": live_feed.vix,
         "candles": candles,
+    }
+
+
+@router.get("/patterns")
+async def get_detected_patterns(instrument: str = "NIFTY", interval: str = "5m", limit: int = 40):
+    candle_resp = await get_market_candles(instrument=instrument, interval=interval, limit=limit)
+    raw_bars = candle_resp["candles"]
+    candle_objs = [
+        Candle(
+            instrument=candle_resp["instrument"],
+            timeframe=candle_resp["interval"],
+            timestamp=datetime.fromisoformat(b["timestamp"]),
+            open=b["open"],
+            high=b["high"],
+            low=b["low"],
+            close=b["close"],
+            volume=b["volume"],
+        )
+        for b in raw_bars
+    ]
+    vwap = raw_bars[-1]["vwap"] if raw_bars else 0.0
+    analysis = pattern_detector.analyze(candle_objs, vwap=vwap)
+    return {
+        "instrument": candle_resp["instrument"],
+        "interval": candle_resp["interval"],
+        "net_bias": analysis.net_bias,
+        "bullish_score": analysis.bullish_score,
+        "bearish_score": analysis.bearish_score,
+        "signals": [
+            {
+                "name": s.name,
+                "category": s.category,
+                "bias": s.bias,
+                "confidence_boost": s.confidence_boost,
+                "stop_loss": s.stop_loss,
+                "target": s.target,
+                "description": s.description,
+            }
+            for s in analysis.signals
+        ],
     }
 
 

@@ -5,6 +5,7 @@ import type {
   Decision,
   EngineStatus,
   OrderRecord,
+  PatternScanResponse,
   Position,
   ScreenId,
 } from '../../types';
@@ -68,6 +69,7 @@ export function TerminalScreen({
   const [showEma, setShowEma] = useState(true);
   const [showRegime, setShowRegime] = useState(true);
   const [candles, setCandles] = useState<CandleBar[]>([]);
+  const [patternScan, setPatternScan] = useState<PatternScanResponse | null>(null);
   const [loadingCandles, setLoadingCandles] = useState(false);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -75,12 +77,20 @@ export function TerminalScreen({
   const fetchCandles = useCallback(async () => {
     setLoadingCandles(true);
     try {
-      const res = await fetch(
-        `${BACKEND_HTTP}/api/v1/candles?instrument=${selectedInstrument}&interval=${interval}&limit=32`
-      );
-      if (res.ok) {
-        const data = await res.json();
+      const [cRes, pRes] = await Promise.all([
+        fetch(
+          `${BACKEND_HTTP}/api/v1/candles?instrument=${selectedInstrument}&interval=${interval}&limit=32`
+        ),
+        fetch(
+          `${BACKEND_HTTP}/api/v1/patterns?instrument=${selectedInstrument}&interval=${interval}&limit=40`
+        ),
+      ]);
+      if (cRes.ok) {
+        const data = await cRes.json();
         setCandles(data.candles || []);
+      }
+      if (pRes.ok) {
+        setPatternScan(await pRes.json());
       }
     } catch {
       // keep existing candles
@@ -781,6 +791,39 @@ export function TerminalScreen({
                 latestDecision?.rationale ||
                 'Waiting for next 1-minute candle close to evaluate quantitative signals.'}
             </p>
+          </div>
+
+          {/* Live Detected Candlestick & Price-Action Patterns */}
+          <div className="pt-gutter-sm border-t border-light-border dark:border-dark-border flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+                Active Patterns ({patternScan?.signals.length ?? 0})
+              </span>
+              <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+                {patternScan?.net_bias ?? 'NEUTRAL'}
+              </span>
+            </div>
+            {!patternScan || patternScan.signals.length === 0 ? (
+              <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+                No candlestick or price-action patterns triggered on current {interval} bar.
+              </span>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {patternScan.signals.slice(0, 6).map((sig, i) => (
+                  <span
+                    key={`${sig.name}-${i}`}
+                    title={sig.description}
+                    className={`font-mono text-[11px] px-2 py-0.5 rounded-sm ${
+                      sig.bias === 'BULLISH'
+                        ? 'bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle'
+                        : 'bg-light-loss-subtle dark:bg-dark-loss-subtle text-light-on-loss-subtle dark:text-dark-on-loss-subtle'
+                    }`}
+                  >
+                    {sig.name} (+{sig.confidence_boost.toFixed(2)})
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </aside>
       </div>

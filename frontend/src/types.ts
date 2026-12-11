@@ -144,6 +144,25 @@ export interface CandleBar {
   ema20: number;
 }
 
+export interface DetectedPatternSignal {
+  name: string;
+  category: 'candlestick' | 'price_action';
+  bias: 'BULLISH' | 'BEARISH';
+  confidence_boost: number;
+  stop_loss?: number | null;
+  target?: number | null;
+  description: string;
+}
+
+export interface PatternScanResponse {
+  instrument: string;
+  interval: string;
+  net_bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  bullish_score: number;
+  bearish_score: number;
+  signals: DetectedPatternSignal[];
+}
+
 export interface CounterfactualItem {
   id: string;
   decision_id: string;

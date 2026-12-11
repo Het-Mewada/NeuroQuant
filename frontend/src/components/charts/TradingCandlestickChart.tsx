@@ -81,8 +81,14 @@ export function TradingCandlestickChart({
   const [showEma, setShowEma] = useState(true);
   const [showRegime, setShowRegime] = useState(true);
 
-  // Crosshair lines toggled on double-click in fullscreen
-  const [crosshairEnabled, setCrosshairEnabled] = useState(false);
+  // Ctrl-key pan state
+  const [ctrlHeld, setCtrlHeld] = useState(false);
+  const [panDrag, setPanDrag] = useState<{
+    active: boolean;
+    startX: number;
+    origStart: number;
+    origEnd: number;
+  } | null>(null);
 
   // Viewport slice [startIdx, endIdx) for zoom & pan (null = full session)
   const [viewRange, setViewRange] = useState<[number, number] | null>(null);
@@ -107,21 +113,31 @@ export function TradingCandlestickChart({
   }, [selectedInstrument, interval]);
 
   useEffect(() => {
-    if (!isFullscreen) {
-      setCrosshairEnabled(false);
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.ctrlKey) setCtrlHeld(true);
       if (e.key === 'Escape') {
         if (dragMeasure) {
           setDragMeasure(null);
-        } else {
+        } else if (isFullscreen) {
           setIsFullscreen(false);
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || !e.ctrlKey) setCtrlHeld(false);
+    };
+    const onBlur = () => {
+      setCtrlHeld(false);
+      setPanDrag(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [isFullscreen, dragMeasure]);
 
   const totalBars = candles.length;
@@ -432,14 +448,9 @@ export function TradingCandlestickChart({
 
       {/* Interactive Full-Session Candlestick Chart */}
       <div
-        className={`relative w-full select-none bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border rounded p-3 flex flex-col justify-between cursor-crosshair ${
-          isFullscreen ? 'flex-1 min-h-0' : 'h-[360px]'
-        }`}
-        onDoubleClick={() => {
-          if (isFullscreen) {
-            setCrosshairEnabled((v) => !v);
-          }
-        }}
+        className={`relative w-full select-none bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border rounded p-3 flex flex-col justify-between ${
+          panDrag?.active ? 'cursor-grabbing' : ctrlHeld ? 'cursor-grab' : 'cursor-crosshair'
+        } ${isFullscreen ? 'flex-1 min-h-0' : 'h-[360px]'}`}
         onWheel={(e) => {
           if (totalBars < 12) return;
           e.preventDefault();
@@ -449,6 +460,16 @@ export function TradingCandlestickChart({
         }}
         onMouseDown={(e) => {
           if (visibleCandles.length === 0) return;
+          if (e.ctrlKey) {
+            e.preventDefault();
+            setPanDrag({
+              active: true,
+              startX: e.clientX,
+              origStart: visStart,
+              origEnd: visEnd,
+            });
+            return;
+          }
           const rect = e.currentTarget.getBoundingClientRect();
           const plotWidthPx = rect.width * (plotRight / svgW);
           const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, plotWidthPx)));
@@ -459,9 +480,20 @@ export function TradingCandlestickChart({
           setDragMeasure({ dragging: true, startIdx: idx, endIdx: idx });
         }}
         onMouseMove={(e) => {
+          setCtrlHeld(e.ctrlKey);
           if (visibleCandles.length === 0) return;
           const rect = e.currentTarget.getBoundingClientRect();
           const plotWidthPx = rect.width * (plotRight / svgW);
+
+          if (panDrag?.active && viewRange) {
+            const dxPx = e.clientX - panDrag.startX;
+            const winLen = panDrag.origEnd - panDrag.origStart;
+            const shiftBars = Math.round((-dxPx / Math.max(1, plotWidthPx)) * winLen);
+            const ns = Math.max(0, Math.min(totalBars - winLen, panDrag.origStart + shiftBars));
+            setViewRange([ns, ns + winLen]);
+            return;
+          }
+
           const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, plotWidthPx)));
           const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
           const svgY = Math.max(topY, Math.min(bottomY, relY * svgH));
@@ -476,6 +508,7 @@ export function TradingCandlestickChart({
           );
         }}
         onMouseUp={() => {
+          setPanDrag(null);
           setDragMeasure((prev) => {
             if (!prev) return null;
             if (prev.startIdx === prev.endIdx) return null;
@@ -483,6 +516,7 @@ export function TradingCandlestickChart({
           });
         }}
         onMouseLeave={() => {
+          setPanDrag(null);
           setHoverPos(null);
           setDragMeasure((prev) => (prev && prev.dragging ? { ...prev, dragging: false } : prev));
         }}
@@ -491,7 +525,6 @@ export function TradingCandlestickChart({
           <div className="absolute top-3 left-3 z-10 px-2 py-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border pointer-events-none">
             <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
               Regime: {regime || 'Detecting'} · VIX {vix.toFixed(2)}
-              {isFullscreen && crosshairEnabled ? ' · Crosshair ON (Dbl-Click to hide)' : ''}
             </span>
           </div>
         )}
@@ -767,8 +800,8 @@ export function TradingCandlestickChart({
               {lastClose.toFixed(2)}
             </text>
 
-            {/* Crosshair Lines: in Fullscreen ONLY when double-click toggled ON */}
-            {isFullscreen && crosshairEnabled && hoverBar && hoverPos && hoverPrice !== null && (
+            {/* Always-On Crosshair Lines on Hover */}
+            {!panDrag?.active && hoverBar && hoverPos && hoverPrice !== null && (
               <g className="pointer-events-none">
                 <line
                   x1={hoverBar.cx}
@@ -831,8 +864,7 @@ export function TradingCandlestickChart({
             </div>
           ) : (
             <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Bars: {visibleCandles.length}/{totalBars}
-              {isFullscreen ? ' · Dbl-click: Crosshair · Drag: Measure' : ' · Drag: Measure'}
+              Bars: {visibleCandles.length}/{totalBars} · Drag: Measure · Ctrl+Drag: Pan
             </span>
           )}
 

@@ -49,13 +49,31 @@ async def autonomous_trading_engine_loop():
                 exec_engine = PaperExecutionEngine(session)
                 counterfactual = CounterfactualEngine(session)
 
-                # 1. Update active positions Mark-To-Market
+                # 1. Update active positions Mark-To-Market (spot + underlying option positions)
                 mtm_updates = await pos_manager.update_mark_to_market(
                     instrument=tick.instrument,
                     current_ltp=tick.ltp,
                     bid=tick.bid,
                     ask=tick.ask
                 )
+                open_positions = await pos_manager.get_open_positions()
+                matching_opt_positions = [
+                    p for p in open_positions if p.underlying == tick.instrument and p.instrument != tick.instrument
+                ]
+                if matching_opt_positions:
+                    opt_quotes = {
+                        c.symbol: c for c in live_feed.generate_option_chain(tick.instrument, num_strikes=10)
+                    }
+                    for opt_pos in matching_opt_positions:
+                        quote = opt_quotes.get(opt_pos.instrument)
+                        if quote:
+                            opt_updates = await pos_manager.update_mark_to_market(
+                                instrument=opt_pos.instrument,
+                                current_ltp=quote.ltp,
+                                bid=quote.bid,
+                                ask=quote.ask
+                            )
+                            mtm_updates.extend(opt_updates)
                 if mtm_updates:
                     await telemetry_hub.broadcast("PositionsMarkedToMarket", {"updates": mtm_updates})
 
@@ -125,10 +143,11 @@ async def autonomous_trading_engine_loop():
                         target = decision.features.get("target", tick.ltp + 40)
                         side = OrderSide.BUY if decision.action == DecisionAction.ENTER_LONG else OrderSide.SELL
 
-                        # Find appropriate option contract (ATM Call or Put)
+                        # Find appropriate option contract (nearest ATM Call or Put)
                         chain = live_feed.generate_option_chain(tick.instrument, num_strikes=2)
                         opt_type = InstrumentType.OPTION_CE if side == OrderSide.BUY else InstrumentType.OPTION_PE
-                        target_contract = next((c for c in chain if c.option_type == opt_type), chain[0])
+                        candidates = [c for c in chain if c.option_type == opt_type]
+                        target_contract = min(candidates, key=lambda c: abs(c.strike - tick.ltp)) if candidates else chain[0]
 
                         # Sizing: Quarter-Kelly
                         lot_size = target_contract.lot_size

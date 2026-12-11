@@ -183,7 +183,10 @@ async def autonomous_trading_engine_loop():
                             approved, risk_reason = await risk_gate.evaluate_order_proposal(
                                 order=order,
                                 stop_loss=target_contract.ask * 0.75,
-                                target=target_contract.ask * 1.5
+                                target=target_contract.ask * 1.5,
+                                underlying=tick.instrument,
+                                calibrated_prob=decision.calibrated_probability,
+                                expected_r=decision.expected_value_r
                             )
 
                             if approved:

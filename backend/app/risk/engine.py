@@ -23,7 +23,10 @@ class RiskEngineGate:
         order: Order,
         stop_loss: float,
         target: float,
-        account_id: str = "default_user"
+        account_id: str = "default_user",
+        underlying: Optional[str] = None,
+        calibrated_prob: Optional[float] = None,
+        expected_r: Optional[float] = None
     ) -> tuple[bool, Optional[str]]:
         """
         Runs exhaustive pre-trade risk checks. Returns (Approved: bool, Reason: str).
@@ -55,6 +58,36 @@ class RiskEngineGate:
         # Check concurrent positions limit
         if len(open_positions) >= settings.MAX_CONCURRENT_POSITIONS:
             return False, f"Maximum concurrent positions ({settings.MAX_CONCURRENT_POSITIONS}) reached."
+
+        # Check per-underlying exposure & cross-index correlation guards
+        target_underlying = underlying or order.instrument.split("_")[0]
+        new_opt_side = "CE" if order.instrument.endswith("_CE") else ("PE" if order.instrument.endswith("_PE") else None)
+
+        for pos in open_positions:
+            pos_underlying = pos.underlying or pos.instrument.split("_")[0]
+            if pos_underlying == target_underlying:
+                return False, (
+                    f"Open position already exists for {target_underlying} ({pos.instrument}); "
+                    "blocking duplicate or conflicting CE/PE entry."
+                )
+
+            # Another index is already open: require high conviction & aligned direction
+            existing_opt_side = "CE" if pos.instrument.endswith("_CE") else ("PE" if pos.instrument.endswith("_PE") else None)
+            if new_opt_side and existing_opt_side and new_opt_side != existing_opt_side:
+                return False, (
+                    f"Cross-index directional conflict: holding {pos.instrument} "
+                    f"while attempting opposite {order.instrument}."
+                )
+            if calibrated_prob is not None and calibrated_prob < 0.64:
+                return False, (
+                    f"Dual-index exposure requires high confidence (P(Win) >= 64%, got {calibrated_prob*100:.1f}%) "
+                    f"while {pos.instrument} is already open."
+                )
+            if expected_r is not None and expected_r < 0.25:
+                return False, (
+                    f"Dual-index exposure requires strong expectancy (E[R] >= 0.25, got {expected_r:.2f}) "
+                    f"while {pos.instrument} is already open."
+                )
 
         # Check total unrealized PnL + daily loss
         total_open_unrealized = sum(p.unrealized_pnl for p in open_positions)

@@ -4,7 +4,6 @@ import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { MobileNav } from './components/layout/MobileNav';
 import { CommandPalette } from './components/layout/CommandPalette';
-import { SCREEN_TITLES } from './components/layout/navigation';
 import { OverviewScreen } from './components/screens/OverviewScreen';
 import { TerminalScreen } from './components/screens/TerminalScreen';
 import { ExecutionBookScreen } from './components/screens/ExecutionBookScreen';
@@ -14,6 +13,7 @@ import { MemoryLearningScreen } from './components/screens/MemoryLearningScreen'
 import { RiskManagementScreen } from './components/screens/RiskManagementScreen';
 import { PerformanceAnalyticsScreen } from './components/screens/PerformanceAnalyticsScreen';
 import { CapitalLedgerScreen } from './components/screens/CapitalLedgerScreen';
+import { SettingsScreen } from './components/screens/SettingsScreen';
 import type {
   AccountSummary,
   Decision,
@@ -342,30 +342,14 @@ export default function App() {
             />
           )}
 
-          {activeScreen !== 'overview' &&
-            activeScreen !== 'terminal' &&
-            activeScreen !== 'execution-book' &&
-            activeScreen !== 'decision-intelligence' &&
-            activeScreen !== 'market-chain' &&
-            activeScreen !== 'memory-learning' &&
-            activeScreen !== 'risk-management' &&
-            activeScreen !== 'performance-analytics' &&
-            activeScreen !== 'capital-ledger' && (
-            <section className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-lg flex flex-col items-start gap-gutter-md">
-              <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                {SCREEN_TITLES[activeScreen]}
-              </h2>
-              <p className="font-body text-body-md text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                This screen is next in the implementation queue.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveScreen('overview')}
-                className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
-              >
-                Back to Portfolio Overview
-              </button>
-            </section>
+          {activeScreen === 'settings' && (
+            <SettingsScreen
+              theme={theme}
+              onChangeTheme={handleChangeTheme}
+              wsConnected={wsConnected}
+              marketState={summary?.market_state ?? 'Connecting'}
+              onNotify={showToast}
+            />
           )}
         </main>
       </div>

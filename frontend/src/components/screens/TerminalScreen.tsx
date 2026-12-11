@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OctagonAlert, Pause, Play } from 'lucide-react';
+import { TradingCandlestickChart } from '../charts/TradingCandlestickChart';
 import type {
   CandleBar,
   Decision,
   EngineStatus,
+  LiveTickEvent,
   OrderRecord,
   PatternScanResponse,
   Position,
@@ -19,12 +21,21 @@ interface TerminalScreenProps {
   vix: number;
   niftySpot: number;
   bankNiftySpot: number;
+  marketState: string;
+  lastTickEvent: LiveTickEvent | null;
   onRefreshEngine: () => Promise<void>;
   onNavigate: (screen: ScreenId) => void;
   onNotify: (tone: 'success' | 'error' | 'info', message: string) => void;
 }
 
 const BACKEND_HTTP = window.location.origin;
+
+const INTERVAL_MS: Record<'1m' | '5m' | '15m' | '1h', number> = {
+  '1m': 60_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '1h': 3_600_000,
+};
 
 function formatISTTime(ts?: string | null): string {
   if (!ts) return '—';
@@ -39,16 +50,11 @@ function formatISTTime(ts?: string | null): string {
   });
 }
 
-function formatShortTime(ts?: string | null): string {
-  if (!ts) return '—';
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleTimeString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function formatCountdown(msRemaining: number): string {
+  const totalSec = Math.max(0, Math.floor(msRemaining / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function TerminalScreen({
@@ -59,35 +65,36 @@ export function TerminalScreen({
   vix,
   niftySpot,
   bankNiftySpot,
+  marketState,
+  lastTickEvent,
   onRefreshEngine,
   onNavigate,
   onNotify,
 }: TerminalScreenProps) {
   const [selectedInstrument, setSelectedInstrument] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
   const [interval, setInterval] = useState<'1m' | '5m' | '15m' | '1h'>('5m');
-  const [showVwap, setShowVwap] = useState(true);
-  const [showEma, setShowEma] = useState(true);
-  const [showRegime, setShowRegime] = useState(true);
   const [candles, setCandles] = useState<CandleBar[]>([]);
+  const [prevClose, setPrevClose] = useState<number | null>(null);
   const [patternScan, setPatternScan] = useState<PatternScanResponse | null>(null);
   const [loadingCandles, setLoadingCandles] = useState(false);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [countdownText, setCountdownText] = useState<string>('00:00');
 
-  const fetchCandles = useCallback(async () => {
+  const fetchCandlesAndPatterns = useCallback(async () => {
     setLoadingCandles(true);
     try {
       const [cRes, pRes] = await Promise.all([
         fetch(
-          `${BACKEND_HTTP}/api/v1/candles?instrument=${selectedInstrument}&interval=${interval}&limit=32`
+          `${BACKEND_HTTP}/api/v1/candles?instrument=${selectedInstrument}&interval=${interval}&session=today&limit=500`
         ),
         fetch(
-          `${BACKEND_HTTP}/api/v1/patterns?instrument=${selectedInstrument}&interval=${interval}&limit=40`
+          `${BACKEND_HTTP}/api/v1/patterns?instrument=${selectedInstrument}&interval=${interval}&limit=50`
         ),
       ]);
       if (cRes.ok) {
         const data = await cRes.json();
         setCandles(data.candles || []);
+        setPrevClose(typeof data.prev_close === 'number' ? data.prev_close : null);
       }
       if (pRes.ok) {
         setPatternScan(await pRes.json());
@@ -100,10 +107,143 @@ export function TerminalScreen({
   }, [selectedInstrument, interval]);
 
   useEffect(() => {
-    fetchCandles();
-    const t = window.setInterval(fetchCandles, 15000);
+    fetchCandlesAndPatterns();
+    const t = window.setInterval(fetchCandlesAndPatterns, 30000);
     return () => window.clearInterval(t);
-  }, [fetchCandles]);
+  }, [fetchCandlesAndPatterns]);
+
+  // Live tick integration: update forming candle or create new candle on bucket rollover
+  useEffect(() => {
+    if (!lastTickEvent || lastTickEvent.instrument !== selectedInstrument) return;
+    const isMarketOpen =
+      marketState.toUpperCase().includes('OPEN') ||
+      marketState.toUpperCase().includes('WIND');
+    if (!isMarketOpen) return;
+
+    const bucketMs = INTERVAL_MS[interval];
+    const parsedTs = Date.parse(lastTickEvent.timestamp);
+    const tickMs = Number.isNaN(parsedTs) ? Date.now() : parsedTs;
+    const tickBucketMs = Math.floor(tickMs / bucketMs) * bucketMs;
+    const price = lastTickEvent.ltp;
+    if (!(price > 0)) return;
+
+    let rolledNewCandle = false;
+
+    setCandles((prev) => {
+      if (prev.length === 0) {
+        rolledNewCandle = true;
+        return [
+          {
+            timestamp: new Date(tickBucketMs).toISOString(),
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: lastTickEvent.volume || 0,
+            vwap: price,
+            ema20: price,
+          },
+        ];
+      }
+
+      const last = prev[prev.length - 1];
+      const lastParsed = Date.parse(last.timestamp);
+      const lastBucketMs = Number.isNaN(lastParsed)
+        ? tickBucketMs
+        : Math.floor(lastParsed / bucketMs) * bucketMs;
+
+      const k = 2 / 21;
+
+      if (tickBucketMs > lastBucketMs) {
+        rolledNewCandle = true;
+        const nextEma = Number((price * k + last.ema20 * (1 - k)).toFixed(2));
+        return [
+          ...prev,
+          {
+            timestamp: new Date(tickBucketMs).toISOString(),
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: lastTickEvent.volume || 0,
+            vwap: last.vwap,
+            ema20: nextEma,
+          },
+        ];
+      }
+
+      if (tickBucketMs === lastBucketMs) {
+        const prevEma = prev.length > 1 ? prev[prev.length - 2].ema20 : last.ema20;
+        const updatedLast: CandleBar = {
+          ...last,
+          high: Math.max(last.high, price),
+          low: Math.min(last.low, price),
+          close: price,
+          volume: last.volume + (lastTickEvent.volume || 0),
+          ema20: Number((price * k + prevEma * (1 - k)).toFixed(2)),
+        };
+        return [...prev.slice(0, -1), updatedLast];
+      }
+
+      return prev;
+    });
+
+    if (rolledNewCandle) {
+      fetch(
+        `${BACKEND_HTTP}/api/v1/patterns?instrument=${selectedInstrument}&interval=${interval}&limit=50`
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((p) => {
+          if (p) setPatternScan(p);
+        })
+        .catch(() => {});
+    }
+  }, [lastTickEvent, selectedInstrument, interval, marketState]);
+
+  // 1-second candle countdown timer & automatic bucket rollover while market is open
+  useEffect(() => {
+    const bucketMs = INTERVAL_MS[interval];
+    const isMarketOpen =
+      marketState.toUpperCase().includes('OPEN') ||
+      marketState.toUpperCase().includes('WIND');
+
+    const updateTimer = () => {
+      const now = Date.now();
+      const rem = bucketMs - (now % bucketMs);
+      setCountdownText(formatCountdown(rem));
+
+      if (isMarketOpen) {
+        const currentBucketMs = Math.floor(now / bucketMs) * bucketMs;
+        setCandles((prev) => {
+          if (prev.length === 0) return prev;
+          const last = prev[prev.length - 1];
+          const lastMs = Date.parse(last.timestamp);
+          if (Number.isNaN(lastMs)) return prev;
+          const lastBucketMs = Math.floor(lastMs / bucketMs) * bucketMs;
+          if (currentBucketMs > lastBucketMs) {
+            return [
+              ...prev,
+              {
+                timestamp: new Date(currentBucketMs).toISOString(),
+                open: last.close,
+                high: last.close,
+                low: last.close,
+                close: last.close,
+                volume: 0,
+                vwap: last.vwap,
+                ema20: last.ema20,
+              },
+            ];
+          }
+          return prev;
+        });
+      }
+    };
+
+    updateTimer();
+    const timer = window.setInterval(updateTimer, 1000);
+    return () => window.clearInterval(timer);
+  }, [interval, marketState]);
 
   const handleEngineAction = async (endpoint: 'pause' | 'resume' | 'emergency-stop') => {
     setActionBusy(true);
@@ -148,78 +288,6 @@ export function TerminalScreen({
   }, [decisions, selectedInstrument]);
 
   const spot = selectedInstrument === 'NIFTY' ? niftySpot : bankNiftySpot;
-  const activeCandle =
-    hoverIdx !== null && candles[hoverIdx]
-      ? candles[hoverIdx]
-      : candles[candles.length - 1] ?? null;
-
-  const firstOpen = candles[0]?.open ?? spot;
-  const lastClose = candles[candles.length - 1]?.close ?? spot;
-  const sessionDelta = lastClose - firstOpen;
-  const sessionDeltaPct = firstOpen > 0 ? (sessionDelta / firstOpen) * 100 : 0;
-
-  // Compute SVG geometry from real candles
-  const chart = useMemo(() => {
-    if (candles.length === 0) return null;
-    const width = 695;
-    const topY = 28;
-    const bottomY = 248;
-    const height = bottomY - topY;
-
-    const prices = candles.flatMap((c) => [
-      c.high,
-      c.low,
-      showVwap ? c.vwap : c.close,
-      showEma ? c.ema20 : c.close,
-    ]);
-    const minP = Math.min(...prices);
-    const maxP = Math.max(...prices);
-    const pad = Math.max(1, (maxP - minP) * 0.12);
-    const yMin = minP - pad;
-    const yMax = maxP + pad;
-    const ySpan = yMax - yMin || 1;
-
-    const maxVol = Math.max(1, ...candles.map((c) => c.volume));
-    const slotW = width / candles.length;
-    const bodyW = Math.max(4, Math.min(14, Math.floor(slotW * 0.58)));
-
-    const toY = (price: number) => Math.round(bottomY - ((price - yMin) / ySpan) * height);
-
-    const bars = candles.map((c, idx) => {
-      const cx = Math.round(idx * slotW + slotW / 2);
-      const yHigh = toY(c.high);
-      const yLow = toY(c.low);
-      const yOpen = toY(c.open);
-      const yClose = toY(c.close);
-      const bullish = c.close >= c.open;
-      const rectY = Math.min(yOpen, yClose);
-      const rectH = Math.max(2, Math.abs(yClose - yOpen));
-      const volH = Math.max(2, Math.round((c.volume / maxVol) * 44));
-      return {
-        cx,
-        bodyW,
-        yHigh,
-        yLow,
-        rectY,
-        rectH,
-        bullish,
-        volH,
-        volY: 312 - volH,
-        vwapY: toY(c.vwap),
-        emaY: toY(c.ema20),
-      };
-    });
-
-    const vwapPath = bars.map((b, i) => `${i === 0 ? 'M' : 'L'} ${b.cx} ${b.vwapY}`).join(' ');
-    const emaPath = bars.map((b, i) => `${i === 0 ? 'M' : 'L'} ${b.cx} ${b.emaY}`).join(' ');
-    const ticks = [0, 1, 2, 3].map((i) => {
-      const val = yMax - (i / 3) * ySpan;
-      const y = Math.round(topY + (i / 3) * height);
-      return { y, label: val.toFixed(2) };
-    });
-
-    return { bars, vwapPath, emaPath, ticks };
-  }, [candles, showVwap, showEma]);
 
   const isStopped = Boolean(engineStatus?.emergency_stopped || engineStatus?.circuit_breaker_tripped);
   const isPaused = Boolean(engineStatus?.entries_paused);
@@ -327,289 +395,22 @@ export function TerminalScreen({
       {/* Primary Cockpit: 8-Col Chart + Execution Activity | 4-Col AI Intelligence Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-start">
         <div className="lg:col-span-8 flex flex-col gap-gutter-md">
-          {/* Candlestick & Trade Level Chart Card */}
-          <section
-            aria-label="Market Candlestick Workspace"
-            className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md flex flex-col gap-gutter-md"
-          >
-            {/* Instrument & Timeframe Toolbar */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-border dark:border-dark-border">
-              <div className="flex flex-wrap items-center gap-gutter-sm">
-                <select
-                  aria-label="Select instrument"
-                  value={selectedInstrument}
-                  onChange={(e) => setSelectedInstrument(e.target.value as 'NIFTY' | 'BANKNIFTY')}
-                  className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface py-1.5 pl-3 pr-8 focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
-                >
-                  <option value="NIFTY">NIFTY 50 INDEX</option>
-                  <option value="BANKNIFTY">BANK NIFTY INDEX</option>
-                </select>
-                <div className="flex items-baseline gap-gutter-sm">
-                  <span className="font-mono text-headline-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
-                    {lastClose.toLocaleString('en-IN', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
-                  </span>
-                  <span
-                    className={`font-mono text-mono-sm tabular-nums ${
-                      sessionDelta >= 0
-                        ? 'text-light-profit dark:text-dark-profit'
-                        : 'text-light-loss dark:text-dark-loss'
-                    }`}
-                  >
-                    {sessionDelta >= 0 ? '+' : ''}
-                    {sessionDelta.toFixed(2)} ({sessionDeltaPct >= 0 ? '+' : ''}
-                    {sessionDeltaPct.toFixed(2)}%)
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-gutter-sm">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={showVwap}
-                    onClick={() => setShowVwap((v) => !v)}
-                    className={`px-2 py-1 rounded-sm border font-mono text-mono-sm ${
-                      showVwap
-                        ? 'border-light-primary dark:border-dark-primary bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle'
-                        : 'border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
-                    }`}
-                  >
-                    VWAP
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={showEma}
-                    onClick={() => setShowEma((v) => !v)}
-                    className={`px-2 py-1 rounded-sm border font-mono text-mono-sm ${
-                      showEma
-                        ? 'border-light-warning dark:border-dark-warning bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle'
-                        : 'border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
-                    }`}
-                  >
-                    EMA 20
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={showRegime}
-                    onClick={() => setShowRegime((v) => !v)}
-                    className={`px-2 py-1 rounded-sm border font-mono text-mono-sm ${
-                      showRegime
-                        ? 'border-light-primary dark:border-dark-primary bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle'
-                        : 'border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
-                    }`}
-                  >
-                    Regime
-                  </button>
-                </div>
-
-                <div
-                  role="tablist"
-                  aria-label="Candle timeframe"
-                  className="inline-flex items-center p-0.5 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border"
-                >
-                  {(['1m', '5m', '15m', '1h'] as const).map((tf) => (
-                    <button
-                      key={tf}
-                      type="button"
-                      role="tab"
-                      aria-selected={interval === tf}
-                      onClick={() => setInterval(tf)}
-                      className={`px-2 py-1 rounded-sm font-mono text-mono-sm ${
-                        interval === tf
-                          ? 'bg-light-surface dark:bg-dark-surface-elevated text-light-on-surface dark:text-dark-on-surface'
-                          : 'text-light-on-surface-secondary dark:text-dark-on-surface-secondary'
-                      }`}
-                    >
-                      {tf}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* OHLCV + Active Trade Ribbon */}
-            <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-              <div className="flex flex-wrap items-center gap-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                <span>
-                  O{' '}
-                  <strong className="text-light-on-surface dark:text-dark-on-surface font-normal">
-                    {activeCandle ? activeCandle.open.toFixed(2) : '—'}
-                  </strong>
-                </span>
-                <span>
-                  H{' '}
-                  <strong className="text-light-on-surface dark:text-dark-on-surface font-normal">
-                    {activeCandle ? activeCandle.high.toFixed(2) : '—'}
-                  </strong>
-                </span>
-                <span>
-                  L{' '}
-                  <strong className="text-light-on-surface dark:text-dark-on-surface font-normal">
-                    {activeCandle ? activeCandle.low.toFixed(2) : '—'}
-                  </strong>
-                </span>
-                <span>
-                  C{' '}
-                  <strong className="text-light-on-surface dark:text-dark-on-surface font-normal">
-                    {activeCandle ? activeCandle.close.toFixed(2) : '—'}
-                  </strong>
-                </span>
-                <span>
-                  Vol{' '}
-                  <strong className="text-light-on-surface dark:text-dark-on-surface font-normal">
-                    {activeCandle ? activeCandle.volume.toLocaleString('en-IN') : '—'}
-                  </strong>
-                </span>
-              </div>
-
-              {activePosition ? (
-                <div className="inline-flex items-center gap-gutter-sm px-2.5 py-1 rounded-sm bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle">
-                  <span className="font-label text-label-sm">
-                    {activePosition.instrument} · {activePosition.quantity} QTY
-                  </span>
-                  <span className="font-mono text-mono-sm tabular-nums">
-                    {activePosition.unrealized_pnl >= 0 ? '+' : ''}
-                    {formatINR(activePosition.unrealized_pnl)}
-                  </span>
-                </div>
-              ) : (
-                <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                  No open {selectedInstrument} position
-                </span>
-              )}
-            </div>
-
-            {/* Real Candlestick + Volume SVG Chart */}
-            <div
-              className="relative w-full h-[360px] select-none bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border rounded p-3 flex flex-col justify-between"
-              onMouseMove={(e) => {
-                if (candles.length === 0) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                setHoverIdx(Math.round(relX * (candles.length - 1)));
-              }}
-              onMouseLeave={() => setHoverIdx(null)}
-            >
-              {showRegime && (
-                <div className="absolute top-3 left-3 z-10 px-2 py-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
-                  <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
-                    Regime: {latestDecision?.regime || 'Detecting'} · VIX {vix.toFixed(2)}
-                  </span>
-                </div>
-              )}
-
-              {!chart ? (
-                <div className="flex-1 flex items-center justify-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                  {loadingCandles
-                    ? 'Loading real market candles...'
-                    : 'No intraday candle bars returned for this session yet.'}
-                </div>
-              ) : (
-                <svg viewBox="0 0 760 320" preserveAspectRatio="none" className="w-full flex-1 overflow-hidden">
-                  {chart.ticks.map((t, i) => (
-                    <g key={i}>
-                      <line
-                        x1="0"
-                        y1={t.y}
-                        x2="695"
-                        y2={t.y}
-                        className="stroke-light-border dark:stroke-dark-border"
-                        strokeWidth="1"
-                      />
-                      <text
-                        x="703"
-                        y={t.y + 3}
-                        className="fill-light-on-surface-secondary dark:fill-dark-on-surface-secondary font-mono text-[10px]"
-                      >
-                        {t.label}
-                      </text>
-                    </g>
-                  ))}
-
-                  {showVwap && (
-                    <path
-                      d={chart.vwapPath}
-                      fill="none"
-                      className="stroke-light-primary dark:stroke-dark-primary opacity-80"
-                      strokeWidth="1.5"
-                    />
-                  )}
-                  {showEma && (
-                    <path
-                      d={chart.emaPath}
-                      fill="none"
-                      className="stroke-light-warning dark:stroke-dark-warning opacity-80"
-                      strokeWidth="1.25"
-                      strokeDasharray="3 3"
-                    />
-                  )}
-
-                  <g strokeWidth="1.25">
-                    {chart.bars.map((b, i) => (
-                      <g key={i}>
-                        <line
-                          x1={b.cx}
-                          y1={b.yHigh}
-                          x2={b.cx}
-                          y2={b.yLow}
-                          className={
-                            b.bullish
-                              ? 'stroke-light-profit dark:stroke-dark-profit'
-                              : 'stroke-light-loss dark:stroke-dark-loss'
-                          }
-                        />
-                        <rect
-                          x={b.cx - b.bodyW / 2}
-                          y={b.rectY}
-                          width={b.bodyW}
-                          height={b.rectH}
-                          className={
-                            b.bullish
-                              ? 'fill-light-profit dark:fill-dark-profit'
-                              : 'fill-light-loss dark:fill-dark-loss'
-                          }
-                        />
-                      </g>
-                    ))}
-                  </g>
-
-                  <g className="opacity-45">
-                    {chart.bars.map((b, i) => (
-                      <rect
-                        key={i}
-                        x={b.cx - b.bodyW / 2}
-                        y={b.volY}
-                        width={b.bodyW}
-                        height={b.volH}
-                        className={
-                          b.bullish
-                            ? 'fill-light-profit dark:fill-dark-profit'
-                            : 'fill-light-loss dark:fill-dark-loss'
-                        }
-                      />
-                    ))}
-                  </g>
-                </svg>
-              )}
-
-              <div className="flex items-center justify-between pr-14 pt-1 font-mono text-[10px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary tabular-nums">
-                <span>{candles[0] ? formatShortTime(candles[0].timestamp) : '—'}</span>
-                <span>
-                  {candles.length > 2
-                    ? formatShortTime(candles[Math.floor(candles.length / 2)].timestamp)
-                    : ''}
-                </span>
-                <span>
-                  {candles.length > 0
-                    ? formatShortTime(candles[candles.length - 1].timestamp)
-                    : '—'}
-                </span>
-              </div>
-            </div>
-          </section>
+          <TradingCandlestickChart
+            selectedInstrument={selectedInstrument}
+            onChangeInstrument={setSelectedInstrument}
+            interval={interval}
+            onChangeInterval={setInterval}
+            candles={candles}
+            loadingCandles={loadingCandles}
+            prevClose={prevClose}
+            spot={spot}
+            vix={vix}
+            marketState={marketState}
+            regime={latestDecision?.regime || 'Detecting'}
+            countdownText={countdownText}
+            activePosition={activePosition}
+            patternScan={patternScan}
+          />
 
           {/* Compact Execution Activity Panel */}
           <section

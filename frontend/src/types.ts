@@ -302,6 +302,13 @@ export interface RuntimeSettings {
   };
 }
 
+export interface LiveTickEvent {
+  instrument: string;
+  ltp: number;
+  volume: number;
+  timestamp: string;
+}
+
 export interface ToastNotice {
   id: number;
   tone: 'success' | 'error' | 'info';

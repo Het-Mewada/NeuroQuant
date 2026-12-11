@@ -20,6 +20,7 @@ import type {
   EngineStatus,
   EquityPoint,
   LedgerTx,
+  LiveTickEvent,
   OrderRecord,
   Position,
   ScreenId,
@@ -59,6 +60,7 @@ export default function App() {
   const [chainVix, setChainVix] = useState<number>(13.8);
   const [vixChangePct, setVixChangePct] = useState<number>(0);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [lastTickEvent, setLastTickEvent] = useState<LiveTickEvent | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
   const [liveTick, setLiveTick] = useState<{
@@ -200,6 +202,14 @@ export default function App() {
             const eventType = payload.event_type || payload.type;
             if (eventType === 'TickReceived' && payload.data) {
               const d = payload.data;
+              if (typeof d.instrument === 'string' && typeof d.ltp === 'number') {
+                setLastTickEvent({
+                  instrument: d.instrument,
+                  ltp: d.ltp,
+                  volume: typeof d.volume === 'number' ? d.volume : 0,
+                  timestamp: typeof d.timestamp === 'string' ? d.timestamp : new Date().toISOString(),
+                });
+              }
               setLiveTick((prev) => ({
                 nse: typeof d.nifty === 'number' && d.nifty > 0 ? d.nifty : prev.nse,
                 nseDeltaPct:
@@ -318,6 +328,8 @@ export default function App() {
               vix={chainVix}
               niftySpot={liveTick.nse}
               bankNiftySpot={liveTick.bnf}
+              marketState={summary?.market_state ?? 'Connecting'}
+              lastTickEvent={lastTickEvent}
               onRefreshEngine={fetchData}
               onNavigate={setActiveScreen}
               onNotify={showToast}

@@ -2,6 +2,7 @@ import json
 import urllib.request
 from datetime import datetime, timedelta
 from typing import List, Optional
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -386,7 +387,12 @@ async def get_options_chain(underlying: str = "NIFTY"):
 
 
 @router.get("/candles")
-async def get_market_candles(instrument: str = "NIFTY", interval: str = "5m", limit: int = 40):
+async def get_market_candles(
+    instrument: str = "NIFTY",
+    interval: str = "5m",
+    limit: int = 500,
+    session: str = "today",
+):
     inst = instrument.upper()
     sym_map = {
         "NIFTY": "%5ENSEI",
@@ -401,14 +407,19 @@ async def get_market_candles(instrument: str = "NIFTY", interval: str = "5m", li
     }
     yf_interval = interval if interval in range_map else "5m"
     yf_range = range_map[yf_interval]
+    ist = ZoneInfo("Asia/Kolkata")
 
     candles = []
+    prev_close = live_feed.prev_closes.get(inst)
     try:
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{yahoo_sym}?interval={yf_interval}&range={yf_range}"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=5) as resp:
             payload = json.loads(resp.read().decode())
             result = payload["chart"]["result"][0]
+            meta = result.get("meta") or {}
+            if meta.get("chartPreviousClose"):
+                prev_close = float(meta["chartPreviousClose"])
             timestamps = result.get("timestamp") or []
             quote = result["indicators"]["quote"][0]
             opens = quote.get("open") or []
@@ -422,8 +433,10 @@ async def get_market_candles(instrument: str = "NIFTY", interval: str = "5m", li
                 v = vols[i] if i < len(vols) and vols[i] is not None else 0
                 if o is None or h is None or l is None or c is None:
                     continue
+                dt_ist = datetime.fromtimestamp(ts, tz=ist)
                 candles.append({
-                    "timestamp": datetime.fromtimestamp(ts).isoformat(),
+                    "timestamp": dt_ist.isoformat(),
+                    "_date": dt_ist.date(),
                     "open": round(float(o), 2),
                     "high": round(float(h), 2),
                     "low": round(float(l), 2),
@@ -433,8 +446,20 @@ async def get_market_candles(instrument: str = "NIFTY", interval: str = "5m", li
     except Exception:
         candles = []
 
+    if candles and session == "today" and yf_interval in ("1m", "5m", "15m"):
+        latest_date = candles[-1]["_date"]
+        prev_day_bars = [b for b in candles if b["_date"] < latest_date]
+        if prev_day_bars:
+            prev_close = prev_day_bars[-1]["close"]
+        today_bars = [b for b in candles if b["_date"] == latest_date]
+        if today_bars:
+            candles = today_bars
+
+    for b in candles:
+        b.pop("_date", None)
+
     candles = candles[-limit:]
-    # Compute real VWAP and EMA-20 series from returned candles
+    # Compute real VWAP and EMA-20 series from session candles
     cum_pv = 0.0
     cum_vol = 0.0
     ema = None
@@ -451,7 +476,9 @@ async def get_market_candles(instrument: str = "NIFTY", interval: str = "5m", li
     return {
         "instrument": inst,
         "interval": yf_interval,
+        "session": session,
         "spot": live_feed.spots.get(inst, 0.0),
+        "prev_close": prev_close,
         "vix": live_feed.vix,
         "candles": candles,
     }

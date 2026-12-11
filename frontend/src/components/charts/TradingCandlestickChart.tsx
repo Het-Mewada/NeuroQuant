@@ -343,7 +343,7 @@ export function TradingCandlestickChart({
 
   const containerClass = isFullscreen
     ? 'fixed inset-0 z-50 bg-light-surface dark:bg-dark-surface p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-sm overflow-hidden'
-    : 'bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md flex flex-col gap-gutter-sm';
+    : 'bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md flex flex-col justify-between gap-gutter-sm h-full';
 
   return (
     <section aria-label="Market Candlestick Workspace" className={containerClass}>
@@ -454,7 +454,7 @@ export function TradingCandlestickChart({
       <div
         className={`relative w-full select-none bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border rounded p-3 flex flex-col justify-between ${
           panDrag?.active ? 'cursor-grabbing' : ctrlHeld ? 'cursor-grab' : 'cursor-crosshair'
-        } ${isFullscreen ? 'flex-1 min-h-0' : 'h-[360px]'}`}
+        } ${isFullscreen ? 'flex-1 min-h-0' : 'flex-1 min-h-[360px]'}`}
         onWheel={(e) => {
           if (totalBars < 12) return;
           e.preventDefault();

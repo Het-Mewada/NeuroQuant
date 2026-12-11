@@ -392,9 +392,9 @@ export function TerminalScreen({
         </div>
       </section>
 
-      {/* Primary Cockpit: 8-Col Chart + Execution Activity | 4-Col AI Intelligence Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-start">
-        <div className="lg:col-span-8 flex flex-col gap-gutter-md">
+      {/* Primary Cockpit: Equal-Height 8-Col Chart + 4-Col AI Intelligence Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
+        <div className="lg:col-span-8 flex flex-col">
           <TradingCandlestickChart
             selectedInstrument={selectedInstrument}
             onChangeInstrument={setSelectedInstrument}
@@ -411,87 +411,12 @@ export function TerminalScreen({
             activePosition={activePosition}
             patternScan={patternScan}
           />
-
-          {/* Compact Execution Activity Panel */}
-          <section
-            aria-label="Execution Activity"
-            className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md flex flex-col gap-gutter-sm"
-          >
-            <header className="flex items-center justify-between">
-              <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                Execution Activity
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('execution-book')}
-                className="font-label text-label-lg text-light-primary dark:text-dark-primary hover:underline"
-              >
-                Full Execution Book →
-              </button>
-            </header>
-            {orders.length === 0 ? (
-              <div className="py-6 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                No simulated orders submitted yet.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-light-border dark:border-dark-border">
-                      <th
-                        scope="col"
-                        className="py-2 pr-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
-                      >
-                        Time
-                      </th>
-                      <th
-                        scope="col"
-                        className="py-2 px-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
-                      >
-                        Contract
-                      </th>
-                      <th
-                        scope="col"
-                        className="py-2 px-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
-                      >
-                        Event
-                      </th>
-                      <th
-                        scope="col"
-                        className="py-2 pl-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary text-right"
-                      >
-                        Fill Price
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-light-border dark:divide-dark-border font-mono text-mono-sm tabular-nums">
-                    {orders.slice(0, 5).map((ord) => (
-                      <tr key={ord.id}>
-                        <td className="py-2 pr-3 text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                          {formatISTTime(ord.executed_at || ord.submitted_at)}
-                        </td>
-                        <td className="py-2 px-3 text-light-on-surface dark:text-dark-on-surface">
-                          {ord.instrument}
-                        </td>
-                        <td className="py-2 px-3 font-body text-body-sm text-light-profit dark:text-dark-profit">
-                          {ord.side} · {ord.status} ({ord.quantity} Qty)
-                        </td>
-                        <td className="py-2 pl-3 text-right text-light-on-surface dark:text-dark-on-surface">
-                          {formatINR(ord.price)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
         </div>
 
         {/* Right 4 Columns: Adjacent AI Intelligence Panel */}
         <aside
           aria-label="AI Quantitative Intelligence"
-          className="lg:col-span-4 bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
+          className="lg:col-span-4 h-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
         >
           <header className="flex items-center justify-between pb-gutter-sm border-b border-light-border dark:border-dark-border">
             <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
@@ -628,6 +553,81 @@ export function TerminalScreen({
           </div>
         </aside>
       </div>
+
+      {/* Full-Width Execution Activity Panel */}
+      <section
+        aria-label="Execution Activity"
+        className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md flex flex-col gap-gutter-sm"
+      >
+        <header className="flex items-center justify-between">
+          <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+            Execution Activity
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('execution-book')}
+            className="font-label text-label-lg text-light-primary dark:text-dark-primary hover:underline"
+          >
+            Full Execution Book →
+          </button>
+        </header>
+        {orders.length === 0 ? (
+          <div className="py-6 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+            No simulated orders submitted yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-light-border dark:border-dark-border">
+                  <th
+                    scope="col"
+                    className="py-2 pr-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
+                  >
+                    Time
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2 px-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
+                  >
+                    Contract
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2 px-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary"
+                  >
+                    Event
+                  </th>
+                  <th
+                    scope="col"
+                    className="py-2 pl-3 font-label text-label-sm uppercase text-light-on-surface-secondary dark:text-dark-on-surface-secondary text-right"
+                  >
+                    Fill Price
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-light-border dark:divide-dark-border font-mono text-mono-sm tabular-nums">
+                {orders.slice(0, 5).map((ord) => (
+                  <tr key={ord.id}>
+                    <td className="py-2 pr-3 text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+                      {formatISTTime(ord.executed_at || ord.submitted_at)}
+                    </td>
+                    <td className="py-2 px-3 text-light-on-surface dark:text-dark-on-surface">
+                      {ord.instrument}
+                    </td>
+                    <td className="py-2 px-3 font-body text-body-sm text-light-profit dark:text-dark-profit">
+                      {ord.side} · {ord.status} ({ord.quantity} Qty)
+                    </td>
+                    <td className="py-2 pl-3 text-right text-light-on-surface dark:text-dark-on-surface">
+                      {formatINR(ord.price)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

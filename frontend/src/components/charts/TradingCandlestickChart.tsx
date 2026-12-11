@@ -267,6 +267,10 @@ export function TradingCandlestickChart({
     if (totalBars < 12) return;
     const curLen = visEnd - visStart;
     const newLen = Math.max(12, Math.min(totalBars, Math.round(curLen * factor)));
+    if (newLen >= totalBars) {
+      setViewRange(null);
+      return;
+    }
     const anchorIdx = visStart + Math.round(curLen * anchorRatio);
     let newStart = Math.round(anchorIdx - newLen * anchorRatio);
     newStart = Math.max(0, Math.min(totalBars - newLen, newStart));
@@ -496,7 +500,7 @@ export function TradingCandlestickChart({
 
           const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, plotWidthPx)));
           const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-          const svgY = Math.max(topY, Math.min(bottomY, relY * svgH));
+          const svgY = Math.max(topY + 10, Math.min(bottomY - 10, relY * svgH));
           const idx = Math.min(
             visibleCandles.length - 1,
             Math.max(0, Math.round(relX * (visibleCandles.length - 1)))
@@ -628,7 +632,7 @@ export function TradingCandlestickChart({
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
             preserveAspectRatio="none"
-            className="w-full flex-1 overflow-visible"
+            className="w-full flex-1 overflow-hidden"
           >
             {/* Horizontal Price Gridlines */}
             {chart.ticks.map((t, i) => (
@@ -850,7 +854,7 @@ export function TradingCandlestickChart({
       </div>
 
       {/* Bottom Bar Below Chart: Position/Pattern Info (Left) + Zoom / Fit Today / Fullscreen (Right) */}
-      <div className="flex flex-wrap items-center justify-between gap-gutter-sm pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-gutter-sm pt-2.5 mt-1 border-t border-light-border dark:border-dark-border">
         <div className="flex flex-wrap items-center gap-gutter-sm">
           {activePosition ? (
             <div className="inline-flex items-center gap-gutter-sm px-2.5 py-1 rounded-sm bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle">
@@ -863,8 +867,8 @@ export function TradingCandlestickChart({
               </span>
             </div>
           ) : (
-            <span className="font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Bars: {visibleCandles.length}/{totalBars} · Drag: Measure · Ctrl+Drag: Pan
+            <span className="font-mono text-[11px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
+              {visibleCandles.length}/{totalBars} bars · Drag: Measure · Ctrl+Drag: Pan
             </span>
           )}
 
@@ -886,59 +890,62 @@ export function TradingCandlestickChart({
           )}
         </div>
 
-        <div className="inline-flex items-center gap-1 ml-auto">
-          {viewRange && (
-            <>
-              <button
-                type="button"
-                aria-label="Pan left"
-                onClick={() => panBy(-1)}
-                className="p-1.5 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Pan right"
-                onClick={() => panBy(1)}
-                className="p-1.5 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            aria-label="Zoom in"
-            onClick={() => zoomBy(0.65)}
-            className="p-1.5 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom out"
-            onClick={() => zoomBy(1.5)}
-            className="p-1.5 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          {viewRange && (
+        <div className="inline-flex items-center gap-2 ml-auto">
+          <div className="inline-flex items-center h-7 rounded border border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary divide-x divide-light-border dark:divide-dark-border overflow-hidden">
+            {viewRange && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Pan left"
+                  onClick={() => panBy(-1)}
+                  className="h-full px-2 text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Pan right"
+                  onClick={() => panBy(1)}
+                  className="h-full px-2 text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
             <button
               type="button"
-              aria-label="Reset to full today session"
-              onClick={() => setViewRange(null)}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-label text-label-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
+              aria-label="Zoom in"
+              onClick={() => zoomBy(0.65)}
+              className="h-full px-2 text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors"
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>Fit Today</span>
+              <ZoomIn className="w-3.5 h-3.5" />
             </button>
-          )}
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => zoomBy(1.5)}
+              className="h-full px-2 text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            {viewRange && (
+              <button
+                type="button"
+                aria-label="Reset to full today session"
+                onClick={() => setViewRange(null)}
+                className="h-full inline-flex items-center gap-1 px-2.5 font-label text-[11px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Fit Today</span>
+              </button>
+            )}
+          </div>
+
           <button
             type="button"
             aria-label={isFullscreen ? 'Exit fullscreen chart' : 'Open fullscreen chart'}
             onClick={() => setIsFullscreen((f) => !f)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-light-primary-subtle dark:bg-dark-primary-subtle border border-light-primary dark:border-dark-primary text-light-on-primary-subtle dark:text-dark-on-primary-subtle font-label text-label-sm hover:opacity-90"
+            className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded bg-light-primary-subtle dark:bg-dark-primary-subtle border border-light-primary/40 dark:border-dark-primary/40 text-light-on-primary-subtle dark:text-dark-on-primary-subtle font-label text-[11px] hover:opacity-90 transition-opacity"
           >
             {isFullscreen ? (
               <>

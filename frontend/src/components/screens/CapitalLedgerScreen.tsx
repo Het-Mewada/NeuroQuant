@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Plus, Search, X } from 'lucide-react';
 import type { AccountSummary, LedgerTx } from '../../types';
 import { formatINR } from '../../utils/format';
@@ -36,22 +36,15 @@ export function CapitalLedgerScreen({
   const [modalMode, setModalMode] = useState<'deposit' | 'withdraw' | null>(null);
   const [amountInput, setAmountInput] = useState('50000');
   const [submitting, setSubmitting] = useState(false);
+  const requestKey = useRef('');
   const capitalActionLabel = modalMode === 'deposit' ? 'Record Deposit' : 'Record Withdrawal';
 
   const totals = useMemo(() => {
-    let deposits = 0;
-    let withdrawals = 0;
-    for (const tx of ledger) {
-      const t = tx.tx_type.toUpperCase();
-      if (t.includes('DEPOSIT') || t.includes('INITIAL')) {
-        deposits += Math.abs(tx.amount);
-      } else if (t.includes('WITHDRAW')) {
-        withdrawals += Math.abs(tx.amount);
-      }
-    }
+    const deposits = summary?.total_deposits ?? 0;
+    const withdrawals = summary?.total_withdrawals ?? 0;
     const netReturns = (summary?.realized_pnl ?? 0) + (summary?.unrealized_pnl ?? 0);
     return { deposits, withdrawals, netReturns };
-  }, [ledger, summary]);
+  }, [summary]);
 
   const filteredLedger = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -83,12 +76,13 @@ export function CapitalLedgerScreen({
       onNotify('error', 'Enter an amount greater than zero.');
       return;
     }
+    if (!requestKey.current) requestKey.current = crypto.randomUUID();
     setSubmitting(true);
     try {
       const res = await fetch(`${BACKEND_HTTP}/api/v1/capital/${modalMode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: amt, account_id: 'default_user' }),
+        body: JSON.stringify({ amount: amt, idempotency_key: requestKey.current, account_id: 'default_user' }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -121,7 +115,7 @@ export function CapitalLedgerScreen({
               Account Equity
             </span>
             <span className="font-display text-display-lg-mobile md:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
-              {formatINR(summary?.total_equity ?? 500000)}
+              {summary ? formatINR(summary.total_equity) : '—'}
             </span>
           </div>
 
@@ -129,6 +123,7 @@ export function CapitalLedgerScreen({
             <button
               type="button"
               onClick={() => {
+                requestKey.current = '';
                 setAmountInput('50000');
                 setModalMode('deposit');
               }}
@@ -140,6 +135,7 @@ export function CapitalLedgerScreen({
             <button
               type="button"
               onClick={() => {
+                requestKey.current = '';
                 setAmountInput('25000');
                 setModalMode('withdraw');
               }}
@@ -157,7 +153,7 @@ export function CapitalLedgerScreen({
               Available Cash
             </span>
             <span className="text-mono-md text-light-on-surface dark:text-dark-on-surface">
-              {formatINR(summary?.available_cash ?? 500000)}
+              {summary ? formatINR(summary.available_cash) : '—'}
             </span>
           </div>
           <div className="flex flex-col">
@@ -325,9 +321,9 @@ export function CapitalLedgerScreen({
                 id="cap-amount"
                 type="number"
                 min="1"
-                step="100"
+                step="0.01"
                 value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
+                onChange={(e) => { requestKey.current = ''; setAmountInput(e.target.value); }}
                 className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface px-3 py-2"
               />
             </div>

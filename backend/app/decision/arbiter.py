@@ -71,14 +71,14 @@ class DecisionArbiter:
 
         # 2. Strategy: VWAP Pullback / Continuation Trend Following + Pattern Confirmation
         is_bullish_pullback = (
-            regime == MarketRegime.TRENDING_BULL and
+            vwap > 0 and regime == MarketRegime.TRENDING_BULL and
             current_price > ema20 and
             current_price >= vwap - (atr * 0.25) and
             (current_price - vwap) <= (atr * 1.5)
         )
 
         is_bearish_pullback = (
-            regime == MarketRegime.TRENDING_BEAR and
+            vwap > 0 and regime == MarketRegime.TRENDING_BEAR and
             current_price < ema20 and
             current_price <= vwap + (atr * 0.25) and
             (vwap - current_price) <= (atr * 1.5)
@@ -155,8 +155,8 @@ class DecisionArbiter:
                 )
 
         # 3. Strategy: High-Volatility Range Mean-Reversion toward VWAP
-        if regime == MarketRegime.HIGH_VOL_RANGE:
-            if (vwap - current_price) >= (atr * 0.5) and current_candle.close > current_candle.open:
+        if vwap > 0 and regime == MarketRegime.HIGH_VOL_RANGE:
+            if vwap > 0 and (vwap - current_price) >= (atr * 0.5) and current_candle.close > current_candle.open:
                 raw_conf = min(0.92, round(0.64 + min(0.20, pa.bullish_score), 4))
                 cal_prob = calibrator.calibrate(raw_conf)
                 stop_loss = round(current_candle.low - (atr * 0.5), 2)
@@ -174,7 +174,7 @@ class DecisionArbiter:
                         rationale=f"Range Mean-Reversion Long ({pattern_summary}): Oversold bounce toward VWAP ({vwap:.2f}) with +{exp_r:.2f}R."
                     )
 
-            if (current_price - vwap) >= (atr * 0.5) and current_candle.close < current_candle.open:
+            if vwap > 0 and (current_price - vwap) >= (atr * 0.5) and current_candle.close < current_candle.open:
                 raw_conf = min(0.92, round(0.64 + min(0.20, pa.bearish_score), 4))
                 cal_prob = calibrator.calibrate(raw_conf)
                 stop_loss = round(current_candle.high + (atr * 0.5), 2)

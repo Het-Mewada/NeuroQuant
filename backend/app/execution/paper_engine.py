@@ -1,8 +1,9 @@
+from app.core.clock import utc_now
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.database import (
     PositionDB,
@@ -14,7 +15,7 @@ from app.models.database import (
 from app.models.domain import (
     Order, Position, OrderStatus, PositionStatus, OrderSide, PositionDirection
 )
-from app.risk.formulas import calculate_slippage, calculate_indian_fo_taxes
+from app.risk.formulas import calculate_slippage, order_charges
 from app.execution.ledger import DoubleEntryLedger
 from app.decision.calibration import calibrator
 from app.memory.post_mortem import post_mortem
@@ -27,8 +28,9 @@ class PaperExecutionEngine:
     and double-entry ledger settlement.
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, update_memory=True):
         self.session = session
+        self.update_memory = update_memory
         self.ledger = DoubleEntryLedger(session)
 
     async def execute_entry_order(
@@ -40,11 +42,17 @@ class PaperExecutionEngine:
         take_profit: float,
         underlying: str,
         account_id: str = "default_user",
-        depth_vol: int = 500
+        depth_vol: int = 500,
+        event_time: Optional[datetime] = None
     ) -> tuple[Optional[PositionDB], OrderDB]:
         """
         Executes a paper order to open a new position.
         """
+        stamp = event_time.astimezone(timezone.utc).replace(tzinfo=None) if event_time else utc_now()
+        existing = await self.session.get(OrderDB, order.id)
+        if existing:
+            position = await self.session.get(PositionDB, existing.position_id) if existing.position_id else None
+            return position, existing
         fill_price = calculate_slippage(
             order_price=order.price,
             quantity=order.quantity,
@@ -56,14 +64,7 @@ class PaperExecutionEngine:
         slippage_paid = round(abs(fill_price - order.price) * order.quantity, 2)
         total_order_cost = round(fill_price * order.quantity, 2)
 
-        # Estimate entry transaction fee (Brokerage ₹20 + Turnover + GST + Stamp Duty)
-        tax_breakdown = calculate_indian_fo_taxes(
-            entry_price=fill_price,
-            exit_price=fill_price,
-            quantity=order.quantity,
-            is_option=True
-        )
-        entry_fee = round(tax_breakdown["total_friction"] * 0.5, 2)
+        entry_fee = order_charges(fill_price, order.quantity, order.side.value)["total_friction"]
 
         # Reserve margin in ledger
         margin_reserved = await self.ledger.reserve_margin(
@@ -91,7 +92,7 @@ class PaperExecutionEngine:
 
         # Order filled
         order.status = OrderStatus.FILLED
-        order.executed_at = datetime.utcnow()
+        order.executed_at = stamp
         order.slippage_paid = slippage_paid
         order.fee_incurred = entry_fee
 
@@ -107,7 +108,7 @@ class PaperExecutionEngine:
             status=OrderStatus.FILLED.value,
             slippage_paid=slippage_paid,
             fee_incurred=entry_fee,
-            submitted_at=order.submitted_at,
+            submitted_at=stamp if event_time else order.submitted_at,
             executed_at=order.executed_at
         )
         self.session.add(order_db)
@@ -126,13 +127,14 @@ class PaperExecutionEngine:
             entry_price=fill_price,
             current_price=fill_price,
             stop_loss=stop_loss,
+            initial_stop_loss=stop_loss,
             take_profit=take_profit,
             capital_allocated=total_order_cost,
-            unrealized_pnl=0.0,
+            unrealized_pnl=-entry_fee,
             realized_pnl=0.0,
             total_fees=entry_fee,
             status=PositionStatus.OPEN.value,
-            opened_at=datetime.utcnow()
+            opened_at=stamp
         )
         self.session.add(position_db)
         await self.session.commit()
@@ -146,11 +148,24 @@ class PaperExecutionEngine:
         ask: float,
         exit_reason: str,
         account_id: str = "default_user",
-        depth_vol: int = 500
+        depth_vol: int = 500,
+        event_time: Optional[datetime] = None
     ) -> OrderDB:
         """
         Executes a paper exit order, liquidates position, settles P&L and fees in ledger.
         """
+        stamp = event_time.astimezone(timezone.utc).replace(tzinfo=None) if event_time else utc_now()
+        exit_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "neuroquant:exit:" + position.id))
+        claimed = await self.session.execute(
+            update(PositionDB).where(PositionDB.id == position.id, PositionDB.status == PositionStatus.OPEN.value)
+            .values(status=PositionStatus.CLOSED.value)
+        )
+        if not claimed.rowcount:
+            existing = await self.session.scalar(select(OrderDB).where(
+                OrderDB.position_id == position.id, OrderDB.id == exit_id))
+            if existing:
+                return existing
+            raise ValueError("Position has already been settled")
         exit_side = OrderSide.SELL if position.direction == PositionDirection.LONG.value else OrderSide.BUY
         fill_price = calculate_slippage(
             order_price=position.current_price,
@@ -161,14 +176,8 @@ class PaperExecutionEngine:
             depth_vol=depth_vol
         )
 
-        # Compute full round-trip taxes
-        tax_info = calculate_indian_fo_taxes(
-            entry_price=position.entry_price,
-            exit_price=fill_price,
-            quantity=position.quantity,
-            is_option=True
-        )
-        total_fees = tax_info["total_friction"]
+        exit_fee = order_charges(fill_price, position.quantity, exit_side.value)["total_friction"]
+        total_fees = round(position.total_fees + exit_fee, 2)
 
         # Gross P&L
         if position.direction == PositionDirection.LONG.value:
@@ -193,16 +202,18 @@ class PaperExecutionEngine:
         )
 
         # Update position record
+        position_entry_fee = position.total_fees
+        position_mark = position.current_price
         position.current_price = fill_price
         position.status = PositionStatus.CLOSED.value
         position.realized_pnl = net_pnl
         position.unrealized_pnl = 0.0
         position.total_fees = total_fees
         position.exit_reason = exit_reason
-        position.closed_at = datetime.utcnow()
+        position.closed_at = stamp
 
         exit_order = OrderDB(
-            id=str(uuid.uuid4()),
+            id=exit_id,
             position_id=position.id,
             instrument=position.instrument,
             side=exit_side.value,
@@ -210,8 +221,10 @@ class PaperExecutionEngine:
             price=fill_price,
             quantity=position.quantity,
             status=OrderStatus.FILLED.value,
-            fee_incurred=total_fees,
-            executed_at=datetime.utcnow()
+            fee_incurred=round(total_fees - position_entry_fee, 2),
+            slippage_paid=round(abs(fill_price - position_mark) * position.quantity, 2),
+            executed_at=stamp,
+            submitted_at=stamp
         )
         self.session.add(exit_order)
 
@@ -230,7 +243,7 @@ class PaperExecutionEngine:
         regime = "UNKNOWN"
         feature_vec = []
         entry_ord_res = await self.session.execute(
-            select(OrderDB).where(OrderDB.position_id == position.id)
+            select(OrderDB).where(OrderDB.position_id == position.id, OrderDB.id != exit_id).order_by(OrderDB.submitted_at)
         )
         entry_order = entry_ord_res.scalars().first()
         if entry_order and entry_order.decision_id:
@@ -248,9 +261,8 @@ class PaperExecutionEngine:
                     feature_vec = []
 
         won = bool(pm["won"])
-        calibrator.record_outcome(forecast_prob, won)
 
-        risk_dist = max(0.05, abs(position.entry_price - position.stop_loss) * position.quantity)
+        risk_dist = max(0.05, abs(position.entry_price - (position.initial_stop_loss or position.stop_loss)) * position.quantity)
         return_r = round(net_pnl / risk_dist, 2)
 
         pm_db = PostMortemDB(
@@ -269,9 +281,8 @@ class PaperExecutionEngine:
         self.session.add(pm_db)
 
         case_id = str(uuid.uuid4())
-        created_iso = datetime.utcnow().isoformat()
-        vector_store.add_case(
-            MemoryCase(
+        created_iso = stamp.isoformat()
+        case = MemoryCase(
                 case_id=case_id,
                 instrument=position.instrument,
                 regime=regime,
@@ -282,7 +293,6 @@ class PaperExecutionEngine:
                 return_r=return_r,
                 created_at=created_iso,
             )
-        )
         self.session.add(
             EpisodicMemoryDB(
                 case_id=case_id,
@@ -297,4 +307,8 @@ class PaperExecutionEngine:
         )
 
         await self.session.commit()
+        if self.update_memory:
+            vector_store.add_case(case)
+            if entry_order and entry_order.decision_id:
+                calibrator.record_outcome(forecast_prob, won)
         return exit_order

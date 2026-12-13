@@ -1,6 +1,7 @@
 import uuid
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, update
+from app.core.config import settings
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.database import AccountDB, LedgerTransactionDB
 from app.models.domain import LedgerTxType
@@ -21,8 +22,8 @@ class DoubleEntryLedger:
         if not account:
             account = AccountDB(
                 id=account_id,
-                total_equity=500000.0,
-                available_cash=500000.0,
+                total_equity=settings.INITIAL_VIRTUAL_CAPITAL,
+                available_cash=settings.INITIAL_VIRTUAL_CAPITAL,
                 reserved_margin=0.0,
                 currency="INR"
             )
@@ -43,6 +44,13 @@ class DoubleEntryLedger:
         if not idempotency_key:
             idempotency_key = f"dep_{uuid.uuid4()}"
 
+        if idempotency_key:
+            existing = await self.session.scalar(select(LedgerTransactionDB).where(
+                LedgerTransactionDB.idempotency_key == idempotency_key))
+            if existing:
+                if existing.account_id != account_id or existing.tx_type != "DEPOSIT" or abs(existing.amount) != amount:
+                    raise ValueError("Idempotency key already used for a different transaction")
+                return existing
         account = await self.get_or_create_account(account_id)
         account.available_cash += amount
         account.total_equity += amount
@@ -70,6 +78,13 @@ class DoubleEntryLedger:
         if amount <= 0:
             raise ValueError("Withdrawal amount must be strictly positive")
 
+        if idempotency_key:
+            existing = await self.session.scalar(select(LedgerTransactionDB).where(
+                LedgerTransactionDB.idempotency_key == idempotency_key))
+            if existing:
+                if existing.account_id != account_id or existing.tx_type != "WITHDRAWAL" or abs(existing.amount) != amount:
+                    raise ValueError("Idempotency key already used for a different transaction")
+                return existing
         account = await self.get_or_create_account(account_id)
         if account.available_cash < amount:
             raise ValueError(
@@ -103,11 +118,13 @@ class DoubleEntryLedger:
         order_id: str
     ) -> bool:
         account = await self.get_or_create_account(account_id)
-        if account.available_cash < amount:
+        changed = await self.session.execute(
+            update(AccountDB).where(AccountDB.id == account_id, AccountDB.available_cash >= amount)
+            .values(available_cash=AccountDB.available_cash - amount, reserved_margin=AccountDB.reserved_margin + amount)
+        )
+        if not changed.rowcount:
             return False
-
-        account.available_cash -= amount
-        account.reserved_margin += amount
+        await self.session.refresh(account)
 
         tx = LedgerTransactionDB(
             id=str(uuid.uuid4()),
@@ -119,7 +136,7 @@ class DoubleEntryLedger:
             metadata_json=f'{{"order_id": "{order_id}"}}'
         )
         self.session.add(tx)
-        await self.session.commit()
+        await self.session.flush()
         return True
 
     async def release_margin(
@@ -139,11 +156,11 @@ class DoubleEntryLedger:
             tx_type=LedgerTxType.MARGIN_RELEASE.value,
             amount=release_amt,
             balance_after=account.available_cash,
-            idempotency_key=f"rel_{order_id}_{uuid.uuid4().hex[:6]}",
+            idempotency_key=f"rel_{order_id}",
             metadata_json=f'{{"order_id": "{order_id}"}}'
         )
         self.session.add(tx)
-        await self.session.commit()
+        await self.session.flush()
 
     async def settle_trade(
         self,
@@ -163,8 +180,8 @@ class DoubleEntryLedger:
             tx_type=LedgerTxType.TRADE_PNL.value,
             amount=net_credit,
             balance_after=account.available_cash,
-            idempotency_key=f"pnl_{position_id}_{uuid.uuid4().hex[:6]}",
+            idempotency_key=f"pnl_{position_id}",
             metadata_json=f'{{"position_id": "{position_id}", "gross_pnl": {realized_pnl}, "fees": {fees}}}'
         )
         self.session.add(tx)
-        await self.session.commit()
+        await self.session.flush()

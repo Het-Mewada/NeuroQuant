@@ -1,5 +1,6 @@
 from datetime import time
 from typing import List
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,8 +50,8 @@ class Settings(BaseSettings):
     # Realistic Execution & Friction (Basis Points / Rupee Rates)
     SLIPPAGE_BPS: float = 8.0                   # Base slippage in basis points
     BROKERAGE_PER_ORDER: float = 20.0           # ₹20 flat discount broker simulation
-    STT_OPTIONS_SELL_PCT: float = 0.10          # 0.1% on premium turnover on sell
-    EXCHANGE_TURNOVER_PCT: float = 0.0505       # 0.0505% on options premium (NSE)
+    STT_OPTIONS_SELL_PCT: float = 0.15          # From April 2026, 0.15% on premium turnover on sell
+    EXCHANGE_TURNOVER_PCT: float = 0.03553  # NSE index option premium turnover
     GST_PCT: float = 18.0                       # 18% on (Brokerage + Exchange turnover)
     SEBI_CHARGES_PER_CRORE: float = 10.0        # ₹10 per crore turnover
     STAMP_DUTY_BUY_PCT: float = 0.003           # 0.003% on buy premium
@@ -67,8 +68,16 @@ class Settings(BaseSettings):
 
     # Telegram Bot Alerts (Optional)
     TELEGRAM_ENABLED: bool = True
-    TELEGRAM_BOT_TOKEN: str = "8720002475:AAHggQS0rqbcT4Sod3fQP_0LSpu_gUN4AYg"
-    TELEGRAM_CHAT_ID: str = "2118366251"
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_CHAT_ID: str = ""
+
+    OPERATOR_PASSWORD: str = "asd"
+    UPSTOX_ACCESS_TOKEN: str = ""
+    MAX_QUOTE_AGE_SECONDS: int = 90
+    RESEARCH_RECORDING_DIR: str = "research-recordings"
+    RESEARCH_SCORE_FLOOR: float = Field(default=0.80, ge=0, le=1)
+    RESEARCH_MAX_COST_SHARE: float | None = Field(default=None, ge=0, le=1)
+    RESEARCH_TRAILING: bool = True
 
     # Server settings
     HOST: str = "0.0.0.0"

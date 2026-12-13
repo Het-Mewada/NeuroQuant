@@ -1,66 +1,60 @@
-# Project NeuroQuant: Autonomous Quantitative Trading Engine
+# NeuroQuant
 
-## 1. System Overview
+NeuroQuant is a single-operator research workstation for NIFTY and BANKNIFTY options. Market prices come from external providers. The application models fills and keeps its own cash, margin, fees and positions in SQLite. All capital actions operate on that ledger.
 
-NeuroQuant is an autonomous trading workstation for NSE Nifty 50 and Bank Nifty index options. The engine models order fills internally and keeps positions and capital adjustments in its own ledger.
+## Run locally
 
-- **Market Lifecycle State Machine:** Automatically transitions across IST market phases (09:00 Pre-Market, 09:15-09:20 Opening Volatility filter, 09:20-15:00 Active Trading, 15:00-15:15 Wind Down, 15:15-15:30 EOD Auto Square-Off).
-- **Deterministic Risk Gate:** Vetoes ML proposals if daily loss >= 2.0% (hard circuit breaker), concurrent positions >= 3, or reward-to-risk < 1.5:1.
-- **Double-Entry Ledger:** Reconciles available cash, reserved margin, and realized P&L with mathematical invariance.
-- **Execution Model:** Accounts for bid-ask spread, order size, and estimated Indian F&O transaction fees (STT, exchange turnover, GST, SEBI charges, stamp duty).
-- **Options Analytics Engine:** High-performance Black-76 Greeks calculation (Delta, Gamma, Theta, Vega) and implied volatility solver.
-- **Epistemic Learning & Memory:** Decomposes trades via post-mortems (distinguishing lucky noise wins from genuine skill) and tracks counterfactual shadow outcomes for rejected setups.
+Use Python 3.14 with the pinned backend dependencies and a Node.js version supported by the project's Vite installation. From the repository root, install the frontend dependencies and build the dashboard.
 
----
-
-## 2. Quick Start Guide
-
-### Prerequisites
-- Python 3.12+ (or `uv`)
-- Node.js 20+
-
-### A. Run Backend Engine
-```bash
-cd neuroquant/backend
-# Run the test suite (100% passing)
-uv run pytest -v
-
-# Start the autonomous trading engine & telemetry server
-uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend run build
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-The backend initializes the SQLite/PostgreSQL database, launches the autonomous market data ingestion loop, marks open positions to market, and opens the streaming WebSocket telemetry at `ws://localhost:8000/ws/telemetry`.
 
-### B. Run Interactive Dashboard
-```bash
-cd neuroquant/frontend
-npm run dev
+Set a private workspace password in the environment or in `backend/.env` using the `OPERATOR_PASSWORD` variable. Launch from `backend` so SQLite and dotenv resolve to the intended directory.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
-Open **`http://localhost:5173`** in your browser. The dashboard connects via live WebSocket to display:
-- Live Nifty 50 & Bank Nifty market tickers.
-- Active open positions with real-time MTM P&L and manual liquidation buttons.
-- Streaming decision intelligence logs with win probability calibration and expected value $R$.
-- Live Nifty options chain with Greeks.
-- Learning & memory center with post-mortem skill vs. luck attribution.
-- Capital adjustments and double-entry ledger history.
 
----
+Open [the workstation](http://127.0.0.1:8000). For frontend development, run `npm --prefix frontend run dev` from the repository root alongside the backend. Vite proxies login, API and WebSocket requests to port 8000. Use one backend worker per database. The engine and operator share a single writer.
 
-## 3. Architecture & Project Layout
+## Quotes, fills and risk
 
+- The public provider uses Yahoo Finance index quotes, NSE option books and the Upstox contract master for expiry and lot size. Charts use Yahoo historical candles. The alternative quote provider uses `UPSTOX_ACCESS_TOKEN` and can be selected in Settings. The upstream timestamp governs freshness. Closing quotes can remain visible after hours.
+- The engine sizes option purchases in whole lots against available cash, uses modeled delta to translate strategy levels into premium levels, and reads the matching contract's bid, ask and depth to model fills. Greeks and fees are estimates. A missing index volume disables VWAP-dependent signals. Price-pattern signals can still run.
+- Daily loss and portfolio drawdown account for external cash flows. The engine persists pauses, emergency stops, breaker state and pending shadow trades. A requested emergency flatten retries each unresolved position when a fresh quote arrives. Resuming cancels pending emergency flatten requests. The breaker has a separate reset control.
+- Entries and exits settle position, order and ledger changes together. A repeated capital request with the same idempotency key returns its original transaction. Manual orders support a request ID. The position inspector shows the latest verified option mark.
+- Older positions can have symbols without expiries. The Execution Book lets the operator link an independently verified original expiry while that contract still has a fresh quote. Expired or unidentifiable positions require historical settlement evidence. Their last recorded value is preserved.
+- Decision scores use fixed shrinkage toward 0.5. The memory screen measures forecast errors against observed strategy outcomes. Traded outcomes reflect the engine's own selection and execution assumptions. Standard weekday trading windows apply. Special exchange sessions and expiry exercise settlement require separate handling.
+
+Optional Telegram alerts use `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and the alerts toggle. Rotate any previously committed bot credential before using this integration.
+
+## Recorded market replay
+
+Run `python -m app.replay quotes.jsonl` from `backend` with the project environment active. Replay uses an in-memory ledger, the recorded clock, the strategy, risk checks and option execution logic. Use chronological JSON Lines with a timezone-aware event time, observed index price and VIX, incremental traded volume and an array of option quotes. Each option needs its full symbol, expiry, lot size, bid, ask, last price, depth, delta and original observation time. Supply an empty array when the book was unavailable. The following line illustrates the format.
+
+```json
+{"timestamp":"2026-12-11T10:30:00+05:30","instrument":"NIFTY","ltp":25000,"volume":100,"vix":14,"options":[{"symbol":"NIFTY_2026-12-15_25000_CE","underlying":"NIFTY","expiry":"2026-12-15","strike":25000,"option_type":"OPTION_CE","lot_size":65,"ltp":150,"bid":149.9,"ask":150.1,"bid_qty":650,"ask_qty":650,"delta":0.5,"quoted_at":"2026-12-11T10:30:00+05:30"}]}
 ```
-neuroquant/
-├── backend/
-│   ├── app/
-│   │   ├── core/           # Configuration & market lifecycle state machine
-│   │   ├── models/         # Pydantic domain models & SQLAlchemy database schemas
-│   │   ├── data/           # Market data feeds, Upstox client, Black-76 Greeks solver
-│   │   ├── risk/           # Deterministic Risk Gate, Kelly position sizing, statutory fees
-│   │   ├── execution/      # Internal order fill model, position manager, double-entry ledger
-│   │   ├── decision/       # Decision arbiter, regime detector, probability calibrator
-│   │   ├── memory/         # Vector memory store, post-mortem analyzer, counterfactual tracker
-│   │   ├── notifications/  # Telegram notification gateway with rate limiting
-│   │   ├── api/            # FastAPI REST routes & WebSocket telemetry hub
-│   │   └── main.py         # Autonomous orchestration loop & server entrypoint
-│   └── tests/              # Comprehensive unit and integration test suite
-└── frontend/               # React 19 + TypeScript + Vite + Tailwind CSS Financial Dashboard
-```
+
+The JSON result reports decision counts, realized P&L, open trades, equity at the last available mark, win rate and maximum observed drawdown. Use independently collected quote recordings for performance evaluation. The test fixtures exercise engine behavior.
+
+### Comparing entry and exit policies
+
+The running engine sizes whole lots using the configured maximum risk percentage of available cash. It accounts for modeled entry and exit friction when estimating the loss at the stop. Quotes at the future stop and target are unknown, so the estimate uses the observed spread and depth. The Decision Intelligence inspector shows the recorded outcome and contract estimates for new signals.
+
+Run the replay command with the additional option **--compare** to evaluate fixed-risk sizing, score-based Kelly sizing, last-price exit triggers and disabled trailing stops. Each variant starts with a fresh ledger and the same recordings. Resulting fills can differ as cash, exit timing and risk gates change. Use earlier sessions for policy selection and reserve later sessions for evaluation.
+
+New priceable rejected signals follow the same stop, target, trailing, session and execution-cost rules as positions. Unsized signals use a hypothetical single lot. Shadow P&L is reported in net premium points per unit. Existing shadows without quantity and fee records retain their original calculation.
+
+## Verification and hosting
+
+Run `python -m pytest -q` in the backend environment, and `npm --prefix frontend run lint` and `npm --prefix frontend run build` from the repository root. The `/health` endpoint reports background worker status. Quote availability is reported separately in the dashboard.
+
+The Render Blueprint builds both applications, starts a single worker and stores SQLite on a persistent disk under `/var/data`. Applying it provisions a paid service and disk. Set `OPERATOR_PASSWORD` as a Render secret. Back up an existing SQLite database before migrating its contents to a new volume.
+
+Market-data format and fee references are available in the [Upstox instrument documentation](https://upstox.com/developer/api-documentation/instruments/), [full quote documentation](https://upstox.com/developer/api-documentation/get-full-market-quote/) and [published charges schedule](https://zerodha.com/charges/).

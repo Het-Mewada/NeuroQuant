@@ -22,8 +22,7 @@ class MarketState(str, Enum):
 class MarketLifecycleManager:
     """
     Authoritative state machine governing market phases according to Indian Standard Time (IST).
-    Checks live NSE market status directly to dynamically support special trading sessions
-    (such as Diwali Muhurat trading on weekends/holidays) alongside standard schedule.
+    Live exchange status gates entries inside the configured regular session.
     """
 
     def __init__(self):
@@ -44,7 +43,7 @@ class MarketLifecycleManager:
         import time as pytime
         now = pytime.time()
         # Cache for 15 seconds to prevent overwhelming the endpoint
-        if self._cached_live_status is not None and (now - self._last_live_check_time) < 15.0:
+        if (now - self._last_live_check_time) < 15.0:
             return self._cached_live_status
 
         try:
@@ -74,22 +73,24 @@ class MarketLifecycleManager:
                 meta = ydata["chart"]["result"][0]["meta"]
                 rmt = meta.get("regularMarketTime", 0)
                 # If market time was updated within the last 90 seconds, live trading is happening
-                is_live = (now - rmt) < 90.0
+                is_live = 0 <= now - rmt <= settings.MAX_QUOTE_AGE_SECONDS
                 self._cached_live_status = is_live
                 self._last_live_check_time = now
                 return is_live
         except Exception as e:
             logger.debug(f"Yahoo live check fallback: {e}")
 
+        self._cached_live_status = None
+        self._last_live_check_time = now
         return None
 
     def determine_state(self, current_dt: datetime | None = None) -> MarketState:
         # If no explicit simulated datetime is provided, we check genuine real-world live exchange status
         if current_dt is None:
-            live_is_open = self.check_live_nse_exchange_open()
-            if live_is_open is True:
-                return MarketState.ACTIVE_TRADING
             current_dt = self.get_current_ist_time()
+            in_session = current_dt.weekday() < 5 and settings.TIME_MARKET_OPEN <= current_dt.time() < settings.TIME_MARKET_CLOSE
+            if in_session and self.check_live_nse_exchange_open() is not True:
+                return MarketState.CLOSED
 
         # Standard schedule fallback (Monday - Friday)
         if current_dt.weekday() in (5, 6):
@@ -97,17 +98,17 @@ class MarketLifecycleManager:
 
         t = current_dt.time()
 
-        if time(9, 0) <= t < time(9, 15):
+        if settings.TIME_PRE_MARKET <= t < settings.TIME_MARKET_OPEN:
             return MarketState.PRE_MARKET
-        elif time(9, 15) <= t < time(9, 20):
+        elif settings.TIME_MARKET_OPEN <= t < settings.TIME_NO_TRADE_OPEN:
             return MarketState.OPENING_VOLATILITY
-        elif time(9, 20) <= t < time(15, 0):
+        elif settings.TIME_NO_TRADE_OPEN <= t < settings.TIME_WIND_DOWN:
             return MarketState.ACTIVE_TRADING
-        elif time(15, 0) <= t < time(15, 15):
+        elif settings.TIME_WIND_DOWN <= t < settings.TIME_AUTO_SQUARE_OFF:
             return MarketState.WIND_DOWN
-        elif time(15, 15) <= t < time(15, 30):
+        elif settings.TIME_AUTO_SQUARE_OFF <= t < settings.TIME_MARKET_CLOSE:
             return MarketState.SQUARE_OFF
-        elif time(15, 30) <= t < time(16, 0):
+        elif settings.TIME_MARKET_CLOSE <= t < time(16, 0):
             return MarketState.POST_MARKET
         else:
             return MarketState.CLOSED
@@ -128,8 +129,8 @@ class MarketLifecycleManager:
             return False, f"Market is currently {state.value}. Trading is inactive."
 
     def should_force_exit_intraday(self, current_dt: datetime | None = None) -> bool:
-        state = self.determine_state(current_dt)
-        return state in (MarketState.SQUARE_OFF, MarketState.POST_MARKET, MarketState.CLOSED)
+        now = current_dt or self.get_current_ist_time()
+        return now.time() >= settings.TIME_AUTO_SQUARE_OFF
 
 
 market_lifecycle = MarketLifecycleManager()

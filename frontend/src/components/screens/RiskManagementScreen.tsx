@@ -97,11 +97,13 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
     };
   }, [memory]);
 
-  const totalEquity = risk?.total_equity ?? 500000;
+  const totalEquity = risk?.total_equity ?? 0;
   const reservedMargin = risk?.reserved_margin ?? 0;
   const marginUtilPct = totalEquity > 0 ? (reservedMargin / totalEquity) * 100 : 0;
-  const riskAtStopPct = risk?.risk_at_stop_pct ?? 0;
+  const lossUsed = Math.max(0, -(risk?.daily_pnl ?? 0));
   const breakerTripped = Boolean(risk?.circuit_breaker_tripped);
+
+  if (!risk) return <p role="status">Awaiting workspace risk data…</p>;
 
   return (
     <div className="flex flex-col gap-gutter-md">
@@ -119,7 +121,7 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
                   : 'bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle'
               }`}
             >
-              {breakerTripped ? 'CIRCUIT BREAKER TRIPPED' : 'WITHIN LIMITS · ALL GATES CLEAR'}
+              {breakerTripped ? 'CIRCUIT BREAKER TRIPPED' : 'BREAKER ARMED'}
             </span>
             {breakerTripped && (
               <button
@@ -215,10 +217,10 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
             <div className="flex flex-col gap-1.5">
               <div className="flex justify-between font-mono text-mono-sm tabular-nums">
                 <span className="font-body text-light-on-surface dark:text-dark-on-surface">
-                  Portfolio Risk at Stop
+                  Session loss against daily limit
                 </span>
                 <span className="text-light-profit dark:text-dark-profit">
-                  {riskAtStopPct.toFixed(2)}% / {risk?.max_daily_loss_pct?.toFixed(2) ?? '4.00'}% Daily Cap
+                  {formatINR(lossUsed)} / {formatINR(risk.daily_loss_limit_inr)}
                 </span>
               </div>
               <div className="h-2 w-full rounded-sm bg-light-surface-secondary dark:bg-dark-surface-secondary overflow-hidden">
@@ -226,7 +228,7 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
                   style={{
                     width: `${Math.min(
                       100,
-                      (riskAtStopPct / Math.max(0.1, risk?.max_daily_loss_pct ?? 4)) * 100
+                      (lossUsed / Math.max(1, risk.daily_loss_limit_inr)) * 100
                     )}%`,
                   }}
                   className="h-full bg-light-profit dark:bg-dark-profit"
@@ -335,18 +337,18 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
             </div>
             <div className="flex flex-col">
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Hyp. Capital Saved
+                Avoided loss (points)
               </span>
               <span className="text-mono-md text-light-profit dark:text-dark-profit">
-                +{formatINR(shadowSummary.capitalSaved)}
+                +{shadowSummary.capitalSaved.toFixed(2)}
               </span>
             </div>
             <div className="flex flex-col">
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Missed Hyp. Alpha
+                Missed gain (points)
               </span>
               <span className="text-mono-md text-light-loss dark:text-dark-loss">
-                -{formatINR(shadowSummary.missedAlpha)}
+                -{shadowSummary.missedAlpha.toFixed(2)}
               </span>
             </div>
             <div className="flex flex-col">
@@ -355,7 +357,7 @@ export function RiskManagementScreen({ positions, onNotify }: RiskManagementScre
               </span>
               <span className="text-mono-md text-light-primary dark:text-dark-primary">
                 {shadowSummary.netEdge >= 0 ? '+' : ''}
-                {formatINR(shadowSummary.netEdge)}
+                {shadowSummary.netEdge.toFixed(2)}
               </span>
             </div>
           </div>

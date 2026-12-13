@@ -13,13 +13,12 @@ class TelegramNotifier:
     """
 
     def __init__(self):
-        self.enabled = settings.TELEGRAM_ENABLED
         self.token = settings.TELEGRAM_BOT_TOKEN
         self.chat_id = settings.TELEGRAM_CHAT_ID
         self.base_url = f"https://api.telegram.org/bot{self.token}/sendMessage"
 
     async def send_message(self, text: str) -> bool:
-        if not self.enabled or not self.token or not self.chat_id:
+        if not settings.TELEGRAM_ENABLED or not self.token or not self.chat_id:
             # Fallback: log to console
             logger.info(f"[LOCAL NOTIFICATION] {text}")
             return True
@@ -34,7 +33,7 @@ class TelegramNotifier:
                 resp = await client.post(self.base_url, json=payload)
                 return resp.status_code == 200
         except Exception as e:
-            logger.error(f"Failed to deliver Telegram notification: {e}")
+            logger.error("Telegram delivery failed (%s)", type(e).__name__)
             return False
 
     async def notify_trade_opened(

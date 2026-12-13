@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from datetime import timezone
 from typing import Dict, List, Optional
 from app.models.domain import Tick, Candle
 
@@ -10,6 +12,7 @@ class CandleAggregator:
     """
 
     def __init__(self, timeframe_minutes: int = 1):
+        self.session_days = {}
         self.timeframe_minutes = timeframe_minutes
         self.current_candles: Dict[str, Candle] = {}
         self.candle_history: Dict[str, List[Candle]] = {}
@@ -28,6 +31,13 @@ class CandleAggregator:
         If a new candle boundary is crossed, returns the completed previous candle.
         """
         inst = tick.instrument
+        stamp = tick.timestamp if tick.timestamp.tzinfo else tick.timestamp.replace(tzinfo=timezone.utc)
+        day = stamp.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        if self.session_days.get(inst) != day:
+            self.session_days[inst] = day
+            for mapping in (self.current_candles, self.candle_history, self.session_highs, self.session_lows,
+                            self.vwap_cum_pv, self.vwap_cum_vol):
+                mapping.pop(inst, None)
         bucket_time = self.get_candle_bucket_time(tick.timestamp)
 
         # Track session statistics
@@ -37,7 +47,7 @@ class CandleAggregator:
             self.session_lows[inst] = tick.ltp
 
         # Track intraday VWAP
-        vol = max(1, tick.volume)
+        vol = max(0, tick.volume)
         self.vwap_cum_pv[inst] = self.vwap_cum_pv.get(inst, 0.0) + (tick.ltp * vol)
         self.vwap_cum_vol[inst] = self.vwap_cum_vol.get(inst, 0) + vol
 

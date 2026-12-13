@@ -96,7 +96,7 @@ export function TopBar({
             NIFTY 50
           </span>
           <span className="font-mono text-mono-sm xl:text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
-            {niftySpot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {niftySpot > 0 ? niftySpot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
           </span>
           <span
             className={`font-mono text-mono-sm tabular-nums ${
@@ -117,7 +117,7 @@ export function TopBar({
             BANK NIFTY
           </span>
           <span className="font-mono text-mono-sm xl:text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface">
-            {bankNiftySpot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {bankNiftySpot > 0 ? bankNiftySpot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
           </span>
           <span
             className={`font-mono text-mono-sm tabular-nums ${

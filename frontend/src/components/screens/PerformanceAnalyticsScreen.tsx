@@ -1,38 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AnalyticsOverview, Position } from '../../types';
+import { useEffect, useMemo, useState } from 'react';
+import type { AnalyticsOverview } from '../../types';
 import { formatINR } from '../../utils/format';
-
-interface PerformanceAnalyticsScreenProps {
-  closedPositions: Position[];
-}
 
 const BACKEND_HTTP = window.location.origin;
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
-export function PerformanceAnalyticsScreen({ closedPositions }: PerformanceAnalyticsScreenProps) {
+export function PerformanceAnalyticsScreen() {
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
   const [instFilter, setInstFilter] = useState<'ALL' | 'NIFTY' | 'BANKNIFTY'>('ALL');
 
-  const fetchAnalytics = useCallback(async () => {
-    try {
-      const res = await fetch(`${BACKEND_HTTP}/api/v1/analytics`);
-      if (res.ok) setAnalytics(await res.json());
-    } catch {
-      // silent retry
-    }
-  }, []);
-
   useEffect(() => {
-    fetchAnalytics();
-    const timer = window.setInterval(fetchAnalytics, 6000);
-    return () => window.clearInterval(timer);
-  }, [fetchAnalytics]);
-
-  const filteredClosed = useMemo(() => {
-    if (instFilter === 'ALL') return closedPositions;
-    return closedPositions.filter((p) => p.underlying.toUpperCase().includes(instFilter));
-  }, [closedPositions, instFilter]);
+    const controller = new AbortController();
+    setAnalytics(null);
+    const refresh = async () => {
+      try {
+        const res = await fetch(BACKEND_HTTP + '/api/v1/analytics?underlying=' + instFilter, { signal: controller.signal });
+        if (res.ok && !controller.signal.aborted) setAnalytics(await res.json());
+      } catch { /* Retry on the next poll. */ }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 6000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [instFilter]);
 
   // Real equity & underwater drawdown geometry from closed trades
   const curveChart = useMemo(() => {
@@ -83,8 +71,8 @@ export function PerformanceAnalyticsScreen({ closedPositions }: PerformanceAnaly
       { label: '2k..5k', count: 0, profit: true },
       { label: '>5k', count: 0, profit: true },
     ];
-    for (const p of filteredClosed) {
-      const v = p.realized_pnl;
+    for (const p of analytics?.realized_curve ?? []) {
+      const v = p.pnl;
       if (v <= -5000) buckets[0].count += 1;
       else if (v <= 0) buckets[1].count += 1;
       else if (v <= 2000) buckets[2].count += 1;
@@ -96,23 +84,18 @@ export function PerformanceAnalyticsScreen({ closedPositions }: PerformanceAnaly
       ...b,
       heightPx: b.count === 0 ? 4 : Math.max(14, Math.round((b.count / maxCount) * 120)),
     }));
-  }, [filteredClosed]);
+  }, [analytics]);
 
   // Real monthly P&L map
   const monthlyReturns = useMemo(() => {
-    const map = new Map<number, number>();
-    for (const p of filteredClosed) {
-      const d = new Date(p.closed_at || p.opened_at);
-      if (!Number.isNaN(d.getTime())) {
-        const m = d.getMonth();
-        map.set(m, (map.get(m) ?? 0) + p.realized_pnl);
-      }
+    const map = new Map<string, number>();
+    const formatter = new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+    for (const point of analytics?.realized_curve ?? []) {
+      const month = formatter.format(new Date(point.timestamp));
+      map.set(month, (map.get(month) ?? 0) + point.pnl);
     }
-    return MONTHS.map((name, idx) => ({
-      name,
-      pnl: map.get(idx) ?? null,
-    }));
-  }, [filteredClosed]);
+    return Array.from(map, ([name, pnl]) => ({ name, pnl }));
+  }, [analytics]);
 
   const netRealized = analytics?.net_realized_pnl ?? 0;
 
@@ -168,7 +151,7 @@ export function PerformanceAnalyticsScreen({ closedPositions }: PerformanceAnaly
             Profit Factor
           </span>
           <span className="text-mono-md text-light-on-surface dark:text-dark-on-surface">
-            {(analytics?.profit_factor ?? 0).toFixed(2)}
+            {analytics?.profit_factor?.toFixed(2) ?? '—'}
           </span>
         </div>
         <div className="flex flex-col">
@@ -197,7 +180,7 @@ export function PerformanceAnalyticsScreen({ closedPositions }: PerformanceAnaly
         </div>
         <div className="flex flex-col">
           <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-            Max Drawdown
+            {instFilter === 'ALL' ? 'Account drawdown' : 'Realized drawdown'}
           </span>
           <span className="text-mono-md text-light-loss dark:text-dark-loss">
             -{(analytics?.max_drawdown_pct ?? 0).toFixed(2)}%

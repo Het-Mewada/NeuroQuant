@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { CandleBar, PatternScanResponse, Position } from '../../types';
 import { formatINR } from '../../utils/format';
 
@@ -77,6 +77,10 @@ export function TradingCandlestickChart({
   patternScan,
 }: TradingCandlestickChartProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const chartArea = useRef<HTMLDivElement>(null);
+  const plotSvg = useRef<SVGSVGElement>(null);
+  const plotClipId = useId();
+  const [priceRange, setPriceRange] = useState<{ min: number; max: number } | null>(null);
   const [showVwap, setShowVwap] = useState(true);
   const [showEma, setShowEma] = useState(true);
   const [showRegime, setShowRegime] = useState(true);
@@ -88,6 +92,8 @@ export function TradingCandlestickChart({
     startX: number;
     origStart: number;
     origEnd: number;
+    startY: number;
+    priceViewport: { min: number; max: number; height: number } | null;
   } | null>(null);
 
   // Viewport slice [startIdx, endIdx) for zoom & pan (null = full session)
@@ -108,6 +114,7 @@ export function TradingCandlestickChart({
 
   useEffect(() => {
     setViewRange(null);
+    setPriceRange(null);
     setHoverPos(null);
     setDragMeasure(null);
   }, [selectedInstrument, interval]);
@@ -120,6 +127,7 @@ export function TradingCandlestickChart({
           setDragMeasure(null);
         } else if (isFullscreen) {
           setIsFullscreen(false);
+          setPriceRange(null);
         }
       }
     };
@@ -196,19 +204,19 @@ export function TradingCandlestickChart({
     const prices = visibleCandles.flatMap((c) => [
       c.high,
       c.low,
-      showVwap ? c.vwap : c.close,
+      showVwap ? (c.vwap ?? c.close) : c.close,
       showEma ? c.ema20 : c.close,
     ]);
     const minP = Math.min(...prices);
     const maxP = Math.max(...prices);
     const pad = Math.max(1, (maxP - minP) * 0.1);
-    const yMin = minP - pad;
-    const yMax = maxP + pad;
+    const yMin = (isFullscreen ? priceRange?.min : undefined) ?? minP - pad;
+    const yMax = (isFullscreen ? priceRange?.max : undefined) ?? maxP + pad;
     const ySpan = yMax - yMin || 1;
 
     const maxVol = Math.max(1, ...visibleCandles.map((c) => c.volume));
     const slotW = plotRight / visibleCandles.length;
-    const bodyW = Math.max(2, Math.min(14, slotW * 0.62));
+    const bodyW = Math.max(2, isFullscreen ? slotW * 0.62 : Math.min(14, slotW * 0.62));
 
     const toY = (price: number) => bottomY - ((price - yMin) / ySpan) * height;
     const toPrice = (y: number) => yMax - ((y - topY) / height) * ySpan;
@@ -235,13 +243,14 @@ export function TradingCandlestickChart({
         bullish,
         volH,
         volY: svgH - 8 - volH,
-        vwapY: toY(c.vwap),
+        vwapY: c.vwap === null ? null : toY(c.vwap),
         emaY: toY(c.ema20),
       };
     });
 
     const vwapPath = bars
-      .map((b, i) => `${i === 0 ? 'M' : 'L'} ${b.cx.toFixed(1)} ${b.vwapY.toFixed(1)}`)
+      .map((b, i) => b.vwapY === null ? '' : ((i === 0 || bars[i - 1].vwapY === null ? 'M' : 'L') +
+        ' ' + b.cx.toFixed(1) + ' ' + b.vwapY.toFixed(1)))
       .join(' ');
     const emaPath = bars
       .map((b, i) => `${i === 0 ? 'M' : 'L'} ${b.cx.toFixed(1)} ${b.emaY.toFixed(1)}`)
@@ -260,10 +269,10 @@ export function TradingCandlestickChart({
       visibleCandles[visibleCandles.length - 1].close >=
       visibleCandles[visibleCandles.length - 1].open;
 
-    return { bars, vwapPath, emaPath, ticks, toY, toPrice, lastY, lastBull };
-  }, [visibleCandles, showVwap, showEma, hasVolume, bottomY, plotRight, svgH, isFullscreen]);
+    return { bars, vwapPath, emaPath, ticks, toY, toPrice, lastY, lastBull, yMin, yMax };
+  }, [visibleCandles, showVwap, showEma, hasVolume, bottomY, plotRight, svgH, isFullscreen, priceRange]);
 
-  const zoomBy = (factor: number, anchorRatio = 0.5) => {
+  const zoomBy = useCallback((factor: number, anchorRatio = 0.5) => {
     if (totalBars < 12) return;
     const curLen = visEnd - visStart;
     const newLen = Math.max(12, Math.min(totalBars, Math.round(curLen * factor)));
@@ -275,7 +284,50 @@ export function TradingCandlestickChart({
     let newStart = Math.round(anchorIdx - newLen * anchorRatio);
     newStart = Math.max(0, Math.min(totalBars - newLen, newStart));
     setViewRange([newStart, newStart + newLen]);
-  };
+  }, [totalBars, visStart, visEnd]);
+
+  useEffect(() => {
+    const area = chartArea.current;
+    if (!isFullscreen || !area || !chart) return;
+
+    const onAxisWheel = (event: WheelEvent) => {
+      const axis = (event.target as Element).closest('[data-chart-axis]');
+      if (!axis && !event.ctrlKey) return;
+      const delta = event.deltaY || event.deltaX;
+      if (!delta) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setHoverPos(null);
+      if (event.ctrlKey) {
+        const steps = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? delta / 100 : delta;
+        const fraction = Math.max(-1, Math.min(1, steps * 0.12));
+        setPriceRange((current) => {
+          const { min, max } = current ?? { min: chart.yMin, max: chart.yMax };
+          const shift = (max - min) * fraction;
+          return { min: min - shift, max: max - shift };
+        });
+        return;
+      }
+      if (!axis) return;
+      const bounds = axis.getBoundingClientRect();
+      if (axis.getAttribute('data-chart-axis') === 'time') {
+        const anchor = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+        setPriceRange((current) => current ?? { min: chart.yMin, max: chart.yMax });
+        zoomBy(delta < 0 ? 0.8 : 1.25, anchor);
+        return;
+      }
+      const anchor = Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height));
+      setPriceRange((current) => {
+        const { min, max } = current ?? { min: chart.yMin, max: chart.yMax };
+        const span = max - min;
+        const nextSpan = Math.max(0.25, Math.min(1_000_000, span * (delta < 0 ? 0.85 : 1 / 0.85)));
+        const price = max - span * anchor;
+        return { min: price - nextSpan * (1 - anchor), max: price + nextSpan * anchor };
+      });
+    };
+    area.addEventListener('wheel', onAxisWheel, { passive: false });
+    return () => area.removeEventListener('wheel', onAxisWheel);
+  }, [isFullscreen, chart, zoomBy]);
 
   const panBy = (direction: -1 | 1) => {
     if (!viewRange) return;
@@ -305,6 +357,21 @@ export function TradingCandlestickChart({
 
   const hoverBar = hoverPos && chart?.bars[hoverPos.idx] ? chart.bars[hoverPos.idx] : null;
   const hoverPrice = hoverPos && chart ? chart.toPrice(hoverPos.svgY) : null;
+  const canJumpToLatest = Boolean(lastBar && chart && (visEnd < totalBars ||
+    lastBar.low > chart.yMax || lastBar.high < chart.yMin));
+
+  const jumpToLatest = () => {
+    if (!lastBar || !chart) return;
+    const start = Math.max(0, totalBars - (visEnd - visStart));
+    setViewRange(start === 0 ? null : [start, totalBars]);
+    if (isFullscreen && priceRange &&
+        (lastBar.low < priceRange.min || lastBar.high > priceRange.max)) {
+      const center = (lastBar.low + lastBar.high) / 2;
+      const halfSpan = Math.max((chart.yMax - chart.yMin) / 2, (lastBar.high - lastBar.low) * 0.6);
+      setPriceRange({ min: center - halfSpan, max: center + halfSpan });
+    }
+    setHoverPos(null);
+  };
 
   // Measurement readout (start candle Open -> end candle Close/Current)
   const measurement = useMemo(() => {
@@ -452,10 +519,12 @@ export function TradingCandlestickChart({
 
       {/* Interactive Full-Session Candlestick Chart */}
       <div
+        ref={chartArea}
         className={`relative w-full select-none bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border rounded p-3 flex flex-col justify-between ${
           panDrag?.active ? 'cursor-grabbing' : ctrlHeld ? 'cursor-grab' : 'cursor-crosshair'
         } ${isFullscreen ? 'flex-1 min-h-0' : 'flex-1 min-h-[360px]'}`}
         onWheel={(e) => {
+          if (isFullscreen && (e.target as Element).closest('[data-chart-axis]')) return;
           if (totalBars < 12) return;
           e.preventDefault();
           const rect = e.currentTarget.getBoundingClientRect();
@@ -466,44 +535,66 @@ export function TradingCandlestickChart({
           if (visibleCandles.length === 0) return;
           if (e.ctrlKey) {
             e.preventDefault();
+            const svgHeight = plotSvg.current?.getBoundingClientRect().height ?? 0;
+            setHoverPos(null);
             setPanDrag({
               active: true,
               startX: e.clientX,
               origStart: visStart,
               origEnd: visEnd,
+              startY: e.clientY,
+              priceViewport: isFullscreen && chart && svgHeight > 0
+                ? { min: chart.yMin, max: chart.yMax, height: svgHeight * (bottomY - topY) / svgH }
+                : null,
             });
             return;
           }
-          const rect = e.currentTarget.getBoundingClientRect();
+          const rect = plotSvg.current?.getBoundingClientRect();
+          if (!rect?.width) return;
           const plotWidthPx = rect.width * (plotRight / svgW);
           const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, plotWidthPx)));
           const idx = Math.min(
             visibleCandles.length - 1,
-            Math.max(0, Math.round(relX * (visibleCandles.length - 1)))
+            Math.floor(relX * visibleCandles.length)
           );
           setDragMeasure({ dragging: true, startIdx: idx, endIdx: idx });
         }}
         onMouseMove={(e) => {
           setCtrlHeld(e.ctrlKey);
           if (visibleCandles.length === 0) return;
-          const rect = e.currentTarget.getBoundingClientRect();
+          const rect = plotSvg.current?.getBoundingClientRect();
+          if (!rect?.width || !rect.height) return;
           const plotWidthPx = rect.width * (plotRight / svgW);
 
-          if (panDrag?.active && viewRange) {
+          if (panDrag?.active) {
             const dxPx = e.clientX - panDrag.startX;
             const winLen = panDrag.origEnd - panDrag.origStart;
             const shiftBars = Math.round((-dxPx / Math.max(1, plotWidthPx)) * winLen);
             const ns = Math.max(0, Math.min(totalBars - winLen, panDrag.origStart + shiftBars));
-            setViewRange([ns, ns + winLen]);
+            if (winLen < totalBars) setViewRange([ns, ns + winLen]);
+            if (panDrag.priceViewport && e.clientY !== panDrag.startY) {
+              const { min, max, height } = panDrag.priceViewport;
+              const shift = (e.clientY - panDrag.startY) / height * (max - min);
+              setPriceRange({ min: min + shift, max: max + shift });
+            } else if (panDrag.priceViewport && priceRange) {
+              const { min, max } = panDrag.priceViewport;
+              setPriceRange({ min, max });
+            }
             return;
           }
 
-          const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, plotWidthPx)));
-          const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-          const svgY = Math.max(topY + 10, Math.min(bottomY - 10, relY * svgH));
+          const svgX = (e.clientX - rect.left) / rect.width * svgW;
+          const svgY = (e.clientY - rect.top) / rect.height * svgH;
+          if (!dragMeasure?.dragging && (svgX < 0 || svgX > plotRight || svgY < topY || svgY > bottomY)) {
+            setHoverPos(null);
+            return;
+          }
+          const container = e.currentTarget.getBoundingClientRect();
+          const relX = (e.clientX - container.left) / container.width;
+          const relY = (e.clientY - container.top) / container.height;
           const idx = Math.min(
             visibleCandles.length - 1,
-            Math.max(0, Math.round(relX * (visibleCandles.length - 1)))
+            Math.max(0, Math.floor(svgX / plotRight * visibleCandles.length))
           );
           setHoverPos({ idx, svgY, relX, relY });
 
@@ -537,7 +628,7 @@ export function TradingCandlestickChart({
         {hoveredCandle && hoverPos && !dragMeasure?.dragging && (
           <div
             style={{
-              left: `${(hoverPos.relX * (plotRight / svgW) * 100).toFixed(2)}%`,
+              left: `${(hoverPos.relX * 100).toFixed(2)}%`,
               top: `${Math.max(4, Math.min(58, hoverPos.relY * 100 - 8)).toFixed(1)}%`,
               transform:
                 hoverPos.relX > 0.58
@@ -584,7 +675,7 @@ export function TradingCandlestickChart({
               {hoverChangePct.toFixed(2)}%)
             </div>
             <div className="text-light-on-surface-secondary dark:text-dark-on-surface-secondary flex items-center justify-between pt-0.5 border-t border-light-border dark:border-dark-border">
-              <span>VWAP {hoveredCandle.vwap.toFixed(2)}</span>
+              <span>VWAP {hoveredCandle.vwap?.toFixed(2) ?? '—'}</span>
               <span>EMA {hoveredCandle.ema20.toFixed(2)}</span>
             </div>
           </div>
@@ -630,10 +721,16 @@ export function TradingCandlestickChart({
           </div>
         ) : (
           <svg
+            ref={plotSvg}
             viewBox={`0 0 ${svgW} ${svgH}`}
             preserveAspectRatio="none"
             className="w-full flex-1 overflow-hidden"
           >
+            <defs>
+              <clipPath id={plotClipId}>
+                <rect width={plotRight} y={topY} height={bottomY - topY} />
+              </clipPath>
+            </defs>
             {/* Horizontal Price Gridlines */}
             {chart.ticks.map((t, i) => (
               <g key={i}>
@@ -702,6 +799,7 @@ export function TradingCandlestickChart({
             )}
 
             {/* VWAP & EMA 20 */}
+            <g clipPath={priceRange && isFullscreen ? 'url(#' + plotClipId + ')' : undefined}>
             {showVwap && (
               <path
                 d={chart.vwapPath}
@@ -750,6 +848,7 @@ export function TradingCandlestickChart({
               ))}
             </g>
 
+            </g>
             {/* Volume Bars (only when real volume > 0) */}
             {hasVolume && (
               <g className="opacity-40">
@@ -771,6 +870,8 @@ export function TradingCandlestickChart({
             )}
 
             {/* Live Last Price Dotted Line & Axis Tag */}
+            {(!isFullscreen || (chart.lastY >= topY && chart.lastY <= bottomY)) && (
+            <g>
             <line
               x1="0"
               y1={chart.lastY}
@@ -803,6 +904,8 @@ export function TradingCandlestickChart({
             >
               {lastClose.toFixed(2)}
             </text>
+            </g>
+            )}
 
             {/* Always-On Crosshair Lines on Hover */}
             {!panDrag?.active && hoverBar && hoverPos && hoverPrice !== null && (
@@ -842,11 +945,32 @@ export function TradingCandlestickChart({
                 </text>
               </g>
             )}
+            {canJumpToLatest && !panDrag?.active && !dragMeasure?.dragging && (
+              <foreignObject
+                x={plotRight - 42}
+                y={bottomY - 42} width={28} height={28}
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <button type="button" aria-label="Jump to latest candle" title="Jump to latest candle"
+                  onClick={jumpToLatest}
+                  className="grid h-full w-full place-items-center rounded border border-light-border dark:border-dark-border bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-primary dark:text-dark-primary cursor-pointer">
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </foreignObject>
+            )}
+            {isFullscreen && (
+              <rect data-chart-axis="price" x={plotRight} y={topY} width={svgW - plotRight}
+                height={bottomY - topY} fill="transparent" className="cursor-ns-resize"
+                onMouseDown={(event) => event.stopPropagation()} />
+            )}
           </svg>
         )}
 
         {/* X-Axis Time Scale */}
-        <div className="flex items-center justify-between pr-16 pt-1 font-mono text-[10px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary tabular-nums">
+        <div data-chart-axis={isFullscreen ? 'time' : undefined}
+          onMouseDown={isFullscreen ? (event) => event.stopPropagation() : undefined}
+          className={`flex items-center justify-between pt-1 font-mono text-[10px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary tabular-nums ${isFullscreen ? 'cursor-ew-resize' : 'pr-16'}`}
+          style={isFullscreen ? { width: (plotRight / svgW * 100) + '%' } : undefined}>
           {xLabels.map((lbl, idx) => (
             <span key={idx}>{lbl}</span>
           ))}
@@ -868,7 +992,8 @@ export function TradingCandlestickChart({
             </div>
           ) : (
             <span className="font-mono text-[11px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              {visibleCandles.length}/{totalBars} bars · Drag: Measure · Ctrl+Drag: Pan
+              {visibleCandles.length}/{totalBars} bars · Drag: Measure · Ctrl+Drag: {isFullscreen ? 'Pan chart' : 'Pan time'}
+              {isFullscreen && ' · Ctrl+Scroll: Pan price'}
             </span>
           )}
 
@@ -928,11 +1053,11 @@ export function TradingCandlestickChart({
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            {viewRange && (
+            {(viewRange || priceRange) && (
               <button
                 type="button"
                 aria-label="Reset to full today session"
-                onClick={() => setViewRange(null)}
+                onClick={() => { setViewRange(null); setPriceRange(null); }}
                 className="h-full inline-flex items-center gap-1 px-2.5 font-label text-[11px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface dark:hover:bg-dark-surface-elevated transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -944,7 +1069,7 @@ export function TradingCandlestickChart({
           <button
             type="button"
             aria-label={isFullscreen ? 'Exit fullscreen chart' : 'Open fullscreen chart'}
-            onClick={() => setIsFullscreen((f) => !f)}
+            onClick={() => { setPriceRange(null); setIsFullscreen((f) => !f); }}
             className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded bg-light-primary-subtle dark:bg-dark-primary-subtle border border-light-primary/40 dark:border-dark-primary/40 text-light-on-primary-subtle dark:text-dark-on-primary-subtle font-label text-[11px] hover:opacity-90 transition-opacity"
           >
             {isFullscreen ? (

@@ -212,7 +212,7 @@ export function DecisionIntelligenceScreen({
         >
           {!selectedDecision ? (
             <div className="py-8 text-center font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Select a decision event to inspect its Bayesian calibration and feature vector.
+              Select a decision event to inspect its heuristic score and feature vector.
             </div>
           ) : (
             <>
@@ -232,14 +232,14 @@ export function DecisionIntelligenceScreen({
                       : 'bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle'
                   }`}
                 >
-                  {selectedDecision.veto_reason ? 'VETOED' : 'GATE PASS'}
+                  {selectedDecision.veto_reason ? 'VETOED' : 'STRATEGY SIGNAL'}
                 </span>
               </header>
 
-              {/* Bayesian Probability Calibration */}
+              {/* Heuristic score adjustment */}
               <details open className="group pb-gutter-sm border-b border-light-border dark:border-dark-border">
                 <summary className="cursor-pointer list-none flex items-center justify-between font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                  <span>Bayesian Probability Calibration</span>
+                  <span>Heuristic score adjustment</span>
                   <ChevronDown className="w-4 h-4 text-light-on-surface-secondary dark:text-dark-on-surface-secondary" />
                 </summary>
                 <div className="pt-gutter-sm flex flex-col gap-2 font-mono text-mono-sm tabular-nums">
@@ -274,7 +274,7 @@ export function DecisionIntelligenceScreen({
                   </div>
                   <div className="pt-1.5 border-t border-light-border dark:border-dark-border flex justify-between font-medium">
                     <span className="font-body text-light-on-surface dark:text-dark-on-surface">
-                      Calibrated Posterior
+                      Adjusted Heuristic Score
                     </span>
                     <span className="text-light-primary dark:text-dark-primary">
                       {(
@@ -287,6 +287,22 @@ export function DecisionIntelligenceScreen({
                 </div>
               </details>
 
+              {selectedDecision.entry_outcome && (
+                <section className="grid gap-1 pb-gutter-sm border-b border-light-border dark:border-dark-border">
+                  <h3 className="font-title text-title-md">Option entry · {selectedDecision.entry_outcome.status}</h3>
+                  {selectedDecision.entry_outcome.reason && <p>{selectedDecision.entry_outcome.reason}</p>}
+                  {selectedDecision.entry_outcome.contract && (() => {
+                    const c = selectedDecision.entry_outcome.contract;
+                    return <div className="font-mono text-mono-sm grid gap-1">
+                      <span>{c.symbol} · {c.quantity} units</span>
+                      <span>Bid ₹{c.bid.toFixed(2)} × {c.bid_qty} · Ask ₹{c.ask.toFixed(2)} × {c.ask_qty}</span>
+                      <span>Modeled entry ₹{c.modeled_fill.toFixed(2)}</span>
+                      <span>Estimated loss at stop ₹{c.risk.toFixed(2)} · Net gain at target ₹{c.reward.toFixed(2)}</span>
+                      {c.heuristic_expected_pnl != null && <span>Score-based expected P&amp;L ₹{c.heuristic_expected_pnl.toFixed(2)}</span>}
+                    </div>;
+                  })()}
+                </section>
+              )}
               {/* Feature Snapshot */}
               <details open className="group pb-gutter-sm border-b border-light-border dark:border-dark-border">
                 <summary className="cursor-pointer list-none flex items-center justify-between font-title text-title-md text-light-on-surface dark:text-dark-on-surface">

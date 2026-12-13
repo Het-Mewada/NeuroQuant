@@ -5,7 +5,7 @@ Write-Host "==========================================================" -Foregro
 
 # Check backend
 Write-Host "`n[1/2] Launching Python Backend on http://localhost:8000..." -ForegroundColor Green
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd backend; uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd backend; uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload"
 
 # Check frontend
 Write-Host "[2/2] Launching React Financial Dashboard on http://localhost:5173..." -ForegroundColor Green

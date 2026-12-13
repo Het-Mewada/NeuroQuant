@@ -1,11 +1,21 @@
 services:
   - type: web
     name: neuroquant
-    env: python
+    runtime: python
     region: singapore
-    plan: free
-    buildCommand: "pip install -r requirements.txt && cd frontend && npm install && npm run build"
-    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    plan: starter
+    numInstances: 1
+    buildCommand: pip install -r backend/requirements.txt && npm --prefix frontend ci && npm --prefix frontend run build
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    disk:
+      name: ledger
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: PYTHON_VERSION
-        value: 3.12.0
+        value: 3.14.7
+      - key: DATABASE_URL
+        value: sqlite+aiosqlite:////var/data/neuroquant.db
+      - key: OPERATOR_PASSWORD
+        sync: false

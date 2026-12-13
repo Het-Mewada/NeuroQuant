@@ -5,7 +5,7 @@ from app.models.database import PositionDB
 class PostMortemAnalyzer:
     """
     Deconstructs closed trades into mathematical attribution factors.
-    Validates whether winning trades were driven by genuine skill or lucky market noise.
+    Summarizes observed excursions and modeled execution costs.
     """
 
     @staticmethod
@@ -15,7 +15,7 @@ class PostMortemAnalyzer:
         fees = position.total_fees
         fee_drag_pct = round((fees / max(1.0, abs(pnl + fees))) * 100.0, 2)
 
-        risk_distance = abs(position.entry_price - position.stop_loss)
+        risk_distance = abs(position.entry_price - (position.initial_stop_loss or position.stop_loss))
         target_distance = abs(position.take_profit - position.entry_price)
 
         # Adverse excursion ratio
@@ -25,16 +25,16 @@ class PostMortemAnalyzer:
         # Attribution Classification
         if won:
             if mae_ratio > 0.75:
-                verdict = "LUCKY_WIN"
+                verdict = "HIGH_ADVERSE_EXCURSION_WIN"
                 insight = (
                     f"Profitable trade (+₹{pnl:,.2f}), but experienced severe adverse excursion "
-                    f"({mae_ratio*100:.1f}% of stop distance). Timing was poor; near-death experience."
+                    f"({mae_ratio*100:.1f}% of stop distance)."
                 )
             else:
-                verdict = "CLEAN_SKILL_WIN"
+                verdict = "LOW_ADVERSE_EXCURSION_WIN"
                 insight = (
-                    f"High-quality execution (+₹{pnl:,.2f}) with minimal adverse excursion "
-                    f"({mae_ratio*100:.1f}% of risk). Generalizes well."
+                    f"Profitable close (+₹{pnl:,.2f}) with minimal adverse excursion "
+                    f"({mae_ratio*100:.1f}% of risk)."
                 )
         else:
             if fee_drag_pct > 30.0:
@@ -42,7 +42,7 @@ class PostMortemAnalyzer:
                 insight = f"Loss was heavily exacerbated by transaction friction and taxes ({fee_drag_pct}% fee drag)."
             elif mae_ratio >= 1.0:
                 verdict = "STRUCTURAL_STOP_LOSS"
-                insight = "Stop-loss functioned as intended: disciplined risk invalidation prevented catastrophe."
+                insight = "Adverse excursion reached the measured stop distance."
             else:
                 verdict = "EARLY_EXIT_LOSS"
                 insight = "Exited early before structural invalidation."

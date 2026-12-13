@@ -24,7 +24,7 @@ interface OverviewScreenProps {
 type ChartRange = '1D' | '1W' | '1M' | '3M' | 'ALL';
 
 const BACKEND_HTTP = window.location.origin;
-const DEFAULT_INITIAL_CAPITAL = 500000;
+
 
 function formatShortTime(ts?: string | null): string {
   if (!ts) return '—';
@@ -75,7 +75,7 @@ export function OverviewScreen({
   onNavigate,
 }: OverviewScreenProps) {
   const [range, setRange] = useState<ChartRange>('1D');
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ idx: number; x: number } | null>(null);
   const [persistedSeries, setPersistedSeries] = useState<EquityPoint[]>([]);
 
   useEffect(() => {
@@ -98,7 +98,7 @@ export function OverviewScreen({
     };
   }, [range]);
 
-  const investedCapital = summary?.net_invested_capital ?? DEFAULT_INITIAL_CAPITAL;
+  const investedCapital = summary?.net_invested_capital ?? 0;
   const totalEquity = summary?.total_equity ?? investedCapital;
   const availableCash = summary?.available_cash ?? investedCapital;
   const reservedMargin = summary?.reserved_margin ?? 0;
@@ -111,7 +111,7 @@ export function OverviewScreen({
   // Compute real portfolio risk at stop-loss across open positions
   const portfolioRiskAtStop = useMemo(() => {
     return positions.reduce((acc, pos) => {
-      const stopDist = Math.abs(pos.entry_price - pos.stop_loss);
+      const stopDist = Math.max(0, pos.direction === 'LONG' ? pos.entry_price - pos.stop_loss : pos.stop_loss - pos.entry_price);
       return acc + stopDist * pos.quantity;
     }, 0);
   }, [positions]);
@@ -195,7 +195,7 @@ export function OverviewScreen({
       return { y, label: `₹${(val / 100000).toFixed(2)}L` };
     });
 
-    return { coords, linePath, areaPath, periodDeltaPct, ticks };
+    return { coords, linePath, areaPath, periodDeltaPct, ticks, width };
   }, [filteredSeries, totalEquity]);
 
   const latestDecision = decisions[0] ?? null;
@@ -204,10 +204,9 @@ export function OverviewScreen({
     return [...positions, ...closedPositions].slice(0, 4);
   }, [positions, closedPositions]);
 
-  const hoveredPoint =
-    hoverIdx !== null && chartGeometry.coords[hoverIdx]
-      ? chartGeometry.coords[hoverIdx]
-      : null;
+  const hoveredPoint = hover ? chartGeometry.coords[hover.idx] : null;
+
+  if (!summary) return <p role="status">Awaiting account data…</p>;
 
   return (
     <div className="flex flex-col gap-gutter-lg">
@@ -376,16 +375,22 @@ export function OverviewScreen({
           {/* Interactive SVG Equity Curve */}
           <div
             className="relative w-full h-[260px] select-none flex flex-col justify-between"
-            onMouseMove={(e) => {
-              if (chartGeometry.coords.length === 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              const idx = Math.round(relX * (chartGeometry.coords.length - 1));
-              setHoverIdx(idx);
-            }}
-            onMouseLeave={() => setHoverIdx(null)}
           >
-            <svg viewBox="0 0 760 225" preserveAspectRatio="none" className="w-full flex-1 overflow-visible">
+            <svg viewBox="0 0 760 225" preserveAspectRatio="none" className="w-full flex-1 overflow-visible cursor-crosshair"
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (!rect.width || !rect.height) return;
+                const x = (e.clientX - rect.left) / rect.width * 760;
+                const y = (e.clientY - rect.top) / rect.height * 225;
+                if (x < 0 || x > chartGeometry.width || y < 10 || y > 215) {
+                  setHover(null);
+                  return;
+                }
+                const idx = Math.round(x / chartGeometry.width * (chartGeometry.coords.length - 1));
+                setHover({ idx, x });
+              }}
+              onMouseLeave={() => setHover(null)}
+            >
               <defs>
                 <linearGradient id="equity-grad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="currentColor" stopOpacity="0.14" />
@@ -427,12 +432,12 @@ export function OverviewScreen({
                 strokeLinecap="round"
               />
 
-              {hoveredPoint && (
+              {hoveredPoint && hover && (
                 <>
                   <line
-                    x1={hoveredPoint.x}
+                    x1={hover.x}
                     y1="10"
-                    x2={hoveredPoint.x}
+                    x2={hover.x}
                     y2="215"
                     className="stroke-light-on-surface-secondary dark:stroke-dark-on-surface-secondary"
                     strokeWidth="1"
@@ -500,7 +505,7 @@ export function OverviewScreen({
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-light-primary dark:bg-dark-primary" />
                 <span className="font-label text-label-sm">
-                  {wsConnected ? 'LIVE · SCANNING' : 'POLLING'}
+                  {wsConnected ? 'TELEMETRY CONNECTED' : 'POLLING'}
                 </span>
               </span>
             </header>
@@ -629,7 +634,7 @@ export function OverviewScreen({
                 </dt>
                 <dd className="flex items-baseline gap-gutter-sm font-mono tabular-nums">
                   <span className="text-mono-md text-light-on-surface dark:text-dark-on-surface">
-                    {vix.toFixed(2)}
+                    {vix > 0 ? vix.toFixed(2) : '—'}
                   </span>
                   <span
                     className={`text-mono-sm ${

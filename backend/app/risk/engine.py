@@ -1,7 +1,12 @@
 from typing import Optional
+from datetime import datetime
+import asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
+from app.core.engine_state import engine_state, persist_controls
+from app.risk.equity import equity_metrics
+from app.risk.formulas import calculate_slippage, order_charges
 from app.core.state_machine import market_lifecycle
 from app.models.database import AccountDB, PositionDB
 from app.models.domain import Order, PositionStatus
@@ -13,27 +18,28 @@ class RiskEngineGate:
     Has absolute veto authority over the Decision Engine and Machine Learning signals.
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, state=engine_state):
         self.session = session
-        self.is_circuit_breaker_tripped: bool = False
-        self.circuit_breaker_reason: Optional[str] = None
+        self.state = state
 
     async def evaluate_order_proposal(
         self,
         order: Order,
         stop_loss: float,
         target: float,
-        account_id: str = "default_user"
+        account_id: str = "default_user",
+        current_dt: Optional[datetime] = None,
+        quote=None
     ) -> tuple[bool, Optional[str]]:
         """
         Runs exhaustive pre-trade risk checks. Returns (Approved: bool, Reason: str).
         """
         # 1. Circuit Breaker Check
-        if self.is_circuit_breaker_tripped:
-            return False, f"TRADING HALTED: Circuit breaker is active ({self.circuit_breaker_reason})"
+        if self.state.emergency_stopped or self.state.entries_paused or self.state.circuit_breaker_tripped:
+            return False, self.state.circuit_breaker_reason or "Order entry is paused"
 
         # 2. Market Schedule Check
-        can_trade, schedule_msg = market_lifecycle.can_open_new_position()
+        can_trade, schedule_msg = await asyncio.to_thread(market_lifecycle.can_open_new_position, current_dt.astimezone(market_lifecycle.tz) if current_dt else None)
         if not can_trade:
             return False, f"Schedule rejection: {schedule_msg}"
 
@@ -52,30 +58,30 @@ class RiskEngineGate:
         )
         open_positions = pos_result.scalars().all()
 
-        # Check concurrent positions limit
+        equity = account.total_equity + sum(p.unrealized_pnl for p in open_positions)
+        reason = await enforce_loss_limits(self.session, account_id, equity, current_dt, self.state)
+        if reason:
+            return False, reason
         if len(open_positions) >= settings.MAX_CONCURRENT_POSITIONS:
-            return False, f"Maximum concurrent positions ({settings.MAX_CONCURRENT_POSITIONS}) reached."
-
-        # Check total unrealized PnL + daily loss
-        total_open_unrealized = sum(p.unrealized_pnl for p in open_positions)
-        effective_equity = account.total_equity + total_open_unrealized
-        daily_loss_threshold = account.total_equity * (settings.MAX_DAILY_LOSS_PCT / 100.0)
-
-        # Total open risk
-        if total_open_unrealized < -daily_loss_threshold:
-            self.trip_circuit_breaker(
-                f"Open drawdown (-₹{abs(total_open_unrealized):,.2f}) exceeded daily limit of ₹{daily_loss_threshold:,.2f}"
-            )
-            return False, self.circuit_breaker_reason
+            return False, "Maximum concurrent positions reached"
 
         # 4. Cash and Margin Availability Check
-        order_cost = order.price * order.quantity
+        buy = order.side.value == "BUY"
+        fill = calculate_slippage(order.price, order.quantity, quote.bid, quote.ask, order.side.value,
+                                  quote.ask_qty if buy else quote.bid_qty) if quote else order.price
+        if not (stop_loss < fill < target if buy else target < fill < stop_loss):
+            return False, "Modeled fill lies outside the stop and target"
+        entry_fee = order_charges(fill, order.quantity, order.side.value)["total_friction"]
+        order_cost = fill * order.quantity + entry_fee
         if account.available_cash < order_cost:
             return False, f"Insufficient available cash: Required ₹{order_cost:,.2f}, Available: ₹{account.available_cash:,.2f}"
 
         # 5. Risk-Reward Ratio Sanity Check
-        per_unit_risk = abs(order.price - stop_loss)
-        per_unit_reward = abs(target - order.price)
+        exit_side = "SELL" if buy else "BUY"
+        stop_fees = order_charges(stop_loss, order.quantity, exit_side)["total_friction"] + entry_fee
+        target_fees = order_charges(target, order.quantity, exit_side)["total_friction"] + entry_fee
+        per_unit_risk = abs(fill - stop_loss) + stop_fees / order.quantity
+        per_unit_reward = abs(target - fill) - target_fees / order.quantity
         if per_unit_risk <= 0.05:
             return False, "Invalid stop loss: Risk distance is near zero."
 
@@ -86,15 +92,20 @@ class RiskEngineGate:
         # 6. Single-Trade Maximum Capital Risk Check
         trade_risk_rupees = per_unit_risk * order.quantity
         max_allowed_trade_risk = account.total_equity * (settings.MAX_TRADE_RISK_PCT / 100.0)
-        if trade_risk_rupees > max_allowed_trade_risk * 1.25:
+        if trade_risk_rupees > max_allowed_trade_risk:
             return False, f"Single-trade risk (₹{trade_risk_rupees:,.2f}) exceeds max allowed (₹{max_allowed_trade_risk:,.2f})"
 
         return True, "Risk checks passed successfully."
 
-    def trip_circuit_breaker(self, reason: str):
-        self.is_circuit_breaker_tripped = True
-        self.circuit_breaker_reason = reason
 
-    def reset_circuit_breaker(self):
-        self.is_circuit_breaker_tripped = False
-        self.circuit_breaker_reason = None
+
+async def enforce_loss_limits(session, account_id, equity, current_dt=None, state=engine_state):
+    daily_pnl, opening, drawdown, _ = await equity_metrics(session, account_id, equity, current_dt)
+    reason = None
+    if daily_pnl < 0 and -daily_pnl >= max(0, opening) * settings.MAX_DAILY_LOSS_PCT / 100:
+        reason = "Daily loss limit reached"
+    elif drawdown >= settings.MAX_PORTFOLIO_DRAWDOWN_PCT:
+        reason = "Portfolio drawdown limit reached"
+    if reason:
+        await persist_controls(session, state, circuit_breaker_tripped=True, circuit_breaker_reason=reason)
+    return reason

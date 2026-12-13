@@ -31,6 +31,8 @@ export function SettingsScreen({
   const [maxConcurrent, setMaxConcurrent] = useState('3');
   const [minRR, setMinRR] = useState('1.5');
 
+  const [riskLoaded, setRiskLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -40,6 +42,7 @@ export function SettingsScreen({
         fetch(`${BACKEND_HTTP}/api/v1/settings`),
         fetch(`${BACKEND_HTTP}/api/v1/risk`),
       ]);
+      setLoadError(!setRes.ok || !riskRes.ok);
       if (setRes.ok) {
         const s: RuntimeSettings = await setRes.json();
         setSettingsData(s);
@@ -55,9 +58,10 @@ export function SettingsScreen({
         setMaxDrawdown(String(r.max_portfolio_drawdown_pct));
         setMaxConcurrent(String(r.max_concurrent_positions));
         setMinRR(String(r.min_reward_risk_ratio));
+        setRiskLoaded(true);
       }
     } catch {
-      // silent retry
+      setLoadError(true);
     }
   }, []);
 
@@ -106,6 +110,12 @@ export function SettingsScreen({
     }
   };
 
+  if (!settingsData || !riskLoaded) {
+    return <section role="status">{loadError
+      ? <button type="button" onClick={loadConfig}>Settings unavailable · Retry</button>
+      : 'Loading workspace settings…'}</section>;
+  }
+
   return (
     <div className="max-w-[1200px] w-full mx-auto flex flex-col gap-gutter-md">
       {/* Save Bar */}
@@ -119,6 +129,10 @@ export function SettingsScreen({
           </p>
         </div>
         <div className="flex items-center gap-gutter-sm">
+          <button type="button" onClick={async () => {
+            const response = await fetch('/auth/session', { method: 'DELETE' });
+            if (response.ok) window.location.reload();
+          }}>Sign out</button>
           {savedNotice && (
             <span className="font-mono text-mono-sm text-light-profit dark:text-dark-profit">
               Saved
@@ -233,11 +247,10 @@ export function SettingsScreen({
             </label>
             <div className="py-1.5 flex items-center justify-between font-mono text-mono-sm">
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Upstox / Angel One Keys
+                Upstox access token
               </span>
               <span className="text-light-on-surface dark:text-dark-on-surface">
-                {settingsData?.upstox_configured ? 'Upstox Set' : 'Upstox Unset'} ·{' '}
-                {settingsData?.angel_configured ? 'Angel Set' : 'Angel Unset'}
+                {settingsData?.upstox_configured ? 'Configured' : 'Missing'}
               </span>
             </div>
           </section>
@@ -252,7 +265,7 @@ export function SettingsScreen({
                 Execution Friction &amp; Market Data
               </h3>
               <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle shrink-0">
-                OPERATIONAL
+                SIMULATED FILLS
               </span>
             </header>
 
@@ -267,9 +280,9 @@ export function SettingsScreen({
                   onChange={(e) => setDataProvider(e.target.value)}
                   className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface px-2.5 py-1.5"
                 >
-                  <option value="mock">Yahoo Finance</option>
-                  <option value="upstox">Upstox</option>
-                  <option value="angelone">Angel One</option>
+                  <option value="mock">Yahoo indices / NSE options</option>
+                  <option value="upstox" disabled={!settingsData?.upstox_configured}>Upstox</option>
+                  <option value="angelone" disabled>Angel One (unavailable)</option>
                 </select>
               </div>
               <div className="flex flex-col gap-1">

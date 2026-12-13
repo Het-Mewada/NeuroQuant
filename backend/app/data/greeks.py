@@ -49,12 +49,12 @@ def calculate_implied_volatility(
     Solves for Implied Volatility (IV) using Brent's root-finding algorithm.
     """
     if time_to_expiry_years <= 0:
-        return 0.15
+        return 0.0
 
     # Intrinsic value check
     intrinsic = max(0.0, spot - strike) if is_call else max(0.0, strike - spot)
     if market_price <= intrinsic:
-        return 0.10
+        return 0.0
 
     def objective(v):
         return black_scholes_price(spot, strike, time_to_expiry_years, v, risk_free_rate, is_call) - market_price
@@ -63,8 +63,8 @@ def calculate_implied_volatility(
         iv = brentq(objective, a=0.01, b=3.0, xtol=1e-4, maxiter=50)
         return round(float(iv), 4)
     except Exception:
-        # Fallback to standard baseline 15% IV
-        return 0.15
+        # No implied volatility in the search interval
+        return 0.0
 
 
 def calculate_greeks(

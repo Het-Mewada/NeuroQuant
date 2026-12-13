@@ -57,8 +57,10 @@ export default function App() {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [ledger, setLedger] = useState<LedgerTx[]>([]);
-  const [chainVix, setChainVix] = useState<number>(13.8);
+  const [chainVix, setChainVix] = useState<number>(0);
   const [vixChangePct, setVixChangePct] = useState<number>(0);
+  const [clock, setClock] = useState(Date.now);
+  const fetching = useRef(false);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [lastTickEvent, setLastTickEvent] = useState<LiveTickEvent | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -115,8 +117,10 @@ export default function App() {
   }, []);
 
   const fetchData = useCallback(async () => {
+    if (fetching.current) return;
+    fetching.current = true;
     try {
-      const [sumRes, engRes, posRes, histRes, ordRes, decRes, ledRes, chainRes] = await Promise.all([
+      const [sumRes, engRes, posRes, histRes, ordRes, decRes, ledRes] = await Promise.all([
         fetch(`${BACKEND_HTTP}/api/v1/summary`),
         fetch(`${BACKEND_HTTP}/api/v1/engine/status`),
         fetch(`${BACKEND_HTTP}/api/v1/positions/active`),
@@ -124,9 +128,9 @@ export default function App() {
         fetch(`${BACKEND_HTTP}/api/v1/orders?limit=50`),
         fetch(`${BACKEND_HTTP}/api/v1/decisions?limit=50`),
         fetch(`${BACKEND_HTTP}/api/v1/ledger?limit=100`),
-        fetch(`${BACKEND_HTTP}/api/v1/options/chain?underlying=NIFTY`),
       ]);
 
+      if (sumRes.status === 401) window.dispatchEvent(new Event("session-expired"));
       if (sumRes.ok) {
         const sData: AccountSummary = await sumRes.json();
         setSummary(sData);
@@ -171,22 +175,21 @@ export default function App() {
       if (ordRes.ok) setOrders(await ordRes.json());
       if (decRes.ok) setDecisions(await decRes.json());
       if (ledRes.ok) setLedger(await ledRes.json());
-      if (chainRes.ok) {
-        const cData = await chainRes.json();
-        if (typeof cData.vix === 'number') setChainVix(cData.vix);
-      }
     } catch {
-      // Silent retry on next poll
+      // Timestamps in the last response continue aging during outages.
+    } finally {
+      fetching.current = false;
     }
   }, []);
 
   useEffect(() => {
     fetchData();
-    const interval = window.setInterval(fetchData, 3500);
+    const interval = window.setInterval(() => { setClock(Date.now()); void fetchData(); }, 3500);
     return () => window.clearInterval(interval);
   }, [fetchData]);
 
   useEffect(() => {
+    let disposed = false;
     let reconnectTimer: number | null = null;
 
     const connectWs = () => {
@@ -240,7 +243,7 @@ export default function App() {
 
         ws.onclose = () => {
           setWsConnected(false);
-          reconnectTimer = window.setTimeout(connectWs, 3000);
+          if (!disposed) reconnectTimer = window.setTimeout(connectWs, 3000);
         };
       } catch {
         setWsConnected(false);
@@ -249,6 +252,7 @@ export default function App() {
 
     connectWs();
     return () => {
+      disposed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (wsRef.current) wsRef.current.close();
     };
@@ -281,6 +285,19 @@ export default function App() {
           onChangeTheme={handleChangeTheme}
         />
 
+        <div className="px-gutter-md text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary" role="status">
+          {summary?.quote_source ?? 'Market feed'} · {['NIFTY', 'BANKNIFTY'].map(index => {
+            const stamp = summary?.quote_times?.[index];
+            if (!stamp) return index + ' awaiting quote';
+            const date = new Date(stamp);
+            const age = (clock - date.getTime()) / 1000;
+            return index + ' ' + date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric',
+              month: 'short', hour: '2-digit', minute: '2-digit' }) + ' IST' +
+              (age > (summary?.quote_max_age ?? 90) ? ' (stale)' : '');
+          }).join(' · ')}
+
+        </div>
+
         {/* Mobile Live Ticker Strip */}
         <div className="lg:hidden px-gutter-md py-gutter-sm bg-light-surface-secondary dark:bg-dark-surface-secondary border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-md overflow-x-auto">
           <div className="flex items-center gap-gutter-sm shrink-0">
@@ -288,7 +305,7 @@ export default function App() {
               NIFTY
             </span>
             <span className="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">
-              {liveTick.nse.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              {liveTick.nse > 0 ? liveTick.nse.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
             </span>
           </div>
           <div className="flex items-center gap-gutter-sm shrink-0">
@@ -296,7 +313,7 @@ export default function App() {
               BANKNIFTY
             </span>
             <span className="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">
-              {liveTick.bnf.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              {liveTick.bnf > 0 ? liveTick.bnf.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
             </span>
           </div>
           <span className="font-label text-label-sm text-light-on-profit-subtle dark:text-dark-on-profit-subtle shrink-0">
@@ -372,7 +389,7 @@ export default function App() {
           )}
 
           {activeScreen === 'performance-analytics' && (
-            <PerformanceAnalyticsScreen closedPositions={closedPositions} />
+            <PerformanceAnalyticsScreen />
           )}
 
           {activeScreen === 'capital-ledger' && (

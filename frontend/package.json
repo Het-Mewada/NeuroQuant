@@ -17,11 +17,16 @@
     "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
+    "@tailwindcss/container-queries": "^0.1.1",
+    "@tailwindcss/forms": "^0.5.11",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "autoprefixer": "^10.7.1",
     "oxlint": "^1.89.0",
+    "postcss": "^8.5.35",
+    "tailwindcss": "3.4",
     "typescript": "~7.0.2",
     "vite": "^8.3.5"
   }

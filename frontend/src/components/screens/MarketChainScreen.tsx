@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Info } from 'lucide-react';
 import type { OptionContract } from '../../types';
 import { formatINR } from '../../utils/format';
@@ -19,43 +19,46 @@ interface StrikeRow {
 
 export function MarketChainScreen({
   initialSpotNifty,
-  initialSpotBnf,
   initialVix,
 }: MarketChainScreenProps) {
   const [underlying, setUnderlying] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
   const [chain, setChain] = useState<OptionContract[]>([]);
   const [spot, setSpot] = useState<number>(initialSpotNifty);
   const [vix, setVix] = useState<number>(initialVix);
-  const [expiryLabel, setExpiryLabel] = useState<string>('WEEKLY');
-  const [provenance, setProvenance] = useState<string>('Black-Scholes Model');
+  const [expiryLabel, setExpiryLabel] = useState<string>('—');
+  const [provenance, setProvenance] = useState<string>('Awaiting quotes');
   const [density, setDensity] = useState<'compact' | 'comfortable'>('compact');
   const [showGreekGuide, setShowGreekGuide] = useState<boolean>(false);
 
-  const fetchChain = useCallback(async () => {
-    try {
-      const res = await fetch(`${BACKEND_HTTP}/api/v1/options/chain?underlying=${underlying}`);
-      if (res.ok) {
-        const data = await res.json();
-        setChain(data.chain || []);
-        if (typeof data.spot === 'number') setSpot(data.spot);
-        if (typeof data.vix === 'number') setVix(data.vix);
-        if (typeof data.expiry === 'string') setExpiryLabel(data.expiry);
-        if (typeof data.provenance === 'string') setProvenance(data.provenance);
-      }
-    } catch {
-      // silent retry
-    }
-  }, [underlying]);
-
   useEffect(() => {
-    setSpot(underlying === 'NIFTY' ? initialSpotNifty : initialSpotBnf);
-    fetchChain();
-    const timer = window.setInterval(fetchChain, 4000);
-    return () => window.clearInterval(timer);
-  }, [underlying, fetchChain, initialSpotNifty, initialSpotBnf]);
-
-  const strikeStep = underlying === 'NIFTY' ? 50 : 100;
-  const atmStrike = Math.round(spot / strikeStep) * strikeStep;
+    const controller = new AbortController();
+    let timer: number;
+    const load = async () => {
+      try {
+        const res = await fetch(BACKEND_HTTP + '/api/v1/options/chain?underlying=' + underlying,
+          { signal: controller.signal });
+        if (!res.ok) throw new Error('Quote unavailable');
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        setChain(data.chain ?? []);
+        setSpot(data.spot ?? 0);
+        setVix(data.vix ?? 0);
+        setExpiryLabel(data.expiry ?? '—');
+        setProvenance(data.provenance ?? 'Quote unavailable');
+      } catch {
+        if (controller.signal.aborted) return;
+        setChain([]);
+        setProvenance('Quote unavailable');
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(load, 4000);
+    };
+    setChain([]);
+    setExpiryLabel('—');
+    setProvenance('Awaiting quotes');
+    setSpot(0);
+    void load();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [underlying]);
 
   const rows: StrikeRow[] = useMemo(() => {
     const map = new Map<number, StrikeRow>();
@@ -71,9 +74,11 @@ export function MarketChainScreen({
     return Array.from(map.values()).sort((a, b) => a.strike - b.strike);
   }, [chain]);
 
+  const atmStrike = spot > 0 && rows.length ? rows.reduce((best, row) =>
+    Math.abs(row.strike - spot) < Math.abs(best.strike - spot) ? row : best).strike : 0;
   const matrix = useMemo(() => {
     const atmRow = rows.find((r) => r.strike === atmStrike);
-    const straddlePrice = (atmRow?.ce?.ltp ?? 0) + (atmRow?.pe?.ltp ?? 0);
+    const straddlePrice = atmRow?.ce?.ltp && atmRow.pe?.ltp ? atmRow.ce.ltp + atmRow.pe.ltp : 0;
     const straddlePct = spot > 0 ? (straddlePrice / spot) * 100 : 0;
 
     let totalCallOI = 0;
@@ -82,9 +87,9 @@ export function MarketChainScreen({
       totalCallOI += r.ce?.open_interest ?? 0;
       totalPutOI += r.pe?.open_interest ?? 0;
     }
-    const pcr = totalCallOI > 0 ? totalPutOI / totalCallOI : 0;
+    const pcr = totalCallOI > 0 ? totalPutOI / totalCallOI : null;
 
-    // Max Pain: strike minimizing total option buyer intrinsic payout across chain
+    // Max pain (displayed strikes) strike minimizing total option buyer intrinsic payout across chain
     let maxPainStrike = atmStrike;
     let minPainValue = Number.POSITIVE_INFINITY;
     for (const candidate of rows) {
@@ -103,7 +108,7 @@ export function MarketChainScreen({
       }
     }
 
-    return { straddlePrice, straddlePct, pcr, maxPainStrike };
+    return { straddlePrice, straddlePct, pcr, maxPainStrike: totalCallOI + totalPutOI ? maxPainStrike : null };
   }, [rows, atmStrike, spot]);
 
   const cellPad = density === 'compact' ? 'px-2.5 py-2' : 'px-3 py-3';
@@ -146,19 +151,19 @@ export function MarketChainScreen({
             <span>
               Spot{' '}
               <strong className="text-light-on-surface dark:text-dark-on-surface font-medium">
-                {spot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {spot > 0 ? spot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
               </strong>
             </span>
             <span>
               ATM{' '}
               <strong className="text-light-primary dark:text-dark-primary font-medium">
-                {atmStrike.toLocaleString('en-IN')}
+                {atmStrike ? atmStrike.toLocaleString('en-IN') : '—'}
               </strong>
             </span>
             <span>
               India VIX{' '}
               <strong className="text-light-on-surface dark:text-dark-on-surface font-medium">
-                {vix.toFixed(2)}
+                {vix > 0 ? vix.toFixed(2) : '—'}
               </strong>
             </span>
           </div>
@@ -179,31 +184,31 @@ export function MarketChainScreen({
         <div className="flex flex-wrap items-center gap-gutter-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg px-gutter-md py-2 font-mono text-mono-sm tabular-nums">
           <div className="flex items-center gap-gutter-xs">
             <span className="font-body text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              {atmStrike.toLocaleString('en-IN')} ATM Straddle:
+              {atmStrike ? atmStrike.toLocaleString('en-IN') : '—'} ATM Straddle:
             </span>
             <span className="text-light-on-surface dark:text-dark-on-surface font-medium">
-              {formatINR(matrix.straddlePrice)}
+              {matrix.straddlePrice ? formatINR(matrix.straddlePrice) : '—'}
             </span>
             <span className="text-light-primary dark:text-dark-primary">
-              (±{matrix.straddlePct.toFixed(2)}%)
+              {matrix.straddlePrice > 0 && '(±' + matrix.straddlePct.toFixed(2) + '%)'}
             </span>
           </div>
           <span className="h-3.5 w-px bg-light-border dark:bg-dark-border hidden sm:inline-block" />
           <div className="flex items-center gap-gutter-xs">
             <span className="font-body text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              PCR (OI):
+              PCR (displayed OI)
             </span>
             <span className="text-light-profit dark:text-dark-profit">
-              {matrix.pcr.toFixed(2)}
+              {matrix.pcr?.toFixed(2) ?? '—'}
             </span>
           </div>
           <span className="h-3.5 w-px bg-light-border dark:bg-dark-border hidden sm:inline-block" />
           <div className="flex items-center gap-gutter-xs">
             <span className="font-body text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Max Pain:
+              Max pain (displayed strikes)
             </span>
             <span className="text-light-on-surface dark:text-dark-on-surface">
-              {matrix.maxPainStrike.toLocaleString('en-IN')}
+              {matrix.maxPainStrike?.toLocaleString('en-IN') ?? '—'}
             </span>
           </div>
         </div>
@@ -337,10 +342,10 @@ export function MarketChainScreen({
                     <td className={`${cellPad} ${ceBg} text-light-on-surface-secondary dark:text-dark-on-surface-secondary`}>
                       {row.ce ? `${row.ce.bid.toFixed(1)} / ${row.ce.ask.toFixed(1)}` : '—'}
                     </td>
-                    <td className={`${cellPad} ${ceBg}`}>{row.ce ? row.ce.iv.toFixed(1) : '—'}</td>
-                    <td className={`${cellPad} ${ceBg}`}>{row.ce ? row.ce.delta.toFixed(2) : '—'}</td>
+                    <td className={`${cellPad} ${ceBg}`}>{row.ce?.iv ? row.ce.iv.toFixed(1) : '—'}</td>
+                    <td className={`${cellPad} ${ceBg}`}>{row.ce?.iv ? row.ce.delta.toFixed(2) : '—'}</td>
                     <td className={`${cellPad} ${ceBg} text-light-loss dark:text-dark-loss`}>
-                      {row.ce ? row.ce.theta.toFixed(2) : '—'}
+                      {row.ce?.iv ? row.ce.theta.toFixed(2) : '—'}
                     </td>
                     <td
                       className={`${cellPad} ${ceBg} text-light-on-surface dark:text-dark-on-surface font-medium border-r border-light-border dark:border-dark-border`}
@@ -363,10 +368,10 @@ export function MarketChainScreen({
                       {row.pe ? formatINR(row.pe.ltp) : '—'}
                     </td>
                     <td className={`${cellPad} ${peBg} text-light-loss dark:text-dark-loss`}>
-                      {row.pe ? row.pe.theta.toFixed(2) : '—'}
+                      {row.pe?.iv ? row.pe.theta.toFixed(2) : '—'}
                     </td>
-                    <td className={`${cellPad} ${peBg}`}>{row.pe ? row.pe.delta.toFixed(2) : '—'}</td>
-                    <td className={`${cellPad} ${peBg}`}>{row.pe ? row.pe.iv.toFixed(1) : '—'}</td>
+                    <td className={`${cellPad} ${peBg}`}>{row.pe?.iv ? row.pe.delta.toFixed(2) : '—'}</td>
+                    <td className={`${cellPad} ${peBg}`}>{row.pe?.iv ? row.pe.iv.toFixed(1) : '—'}</td>
                     <td className={`${cellPad} ${peBg} text-light-on-surface-secondary dark:text-dark-on-surface-secondary`}>
                       {row.pe ? `${row.pe.bid.toFixed(1)} / ${row.pe.ask.toFixed(1)}` : '—'}
                     </td>

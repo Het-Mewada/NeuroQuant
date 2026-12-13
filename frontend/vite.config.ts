@@ -5,19 +5,19 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   server: {
-    allowedHosts: true,
     proxy: {
+      '/auth': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: false,
+      },
       '/api': {
         target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
+        changeOrigin: false,
       },
       '/ws': {
         target: 'ws://127.0.0.1:8000',
         ws: true,
       },
     },
-  },
-  preview: {
-    allowedHosts: true,
   },
 })

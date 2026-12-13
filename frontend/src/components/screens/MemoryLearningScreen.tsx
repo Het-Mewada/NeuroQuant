@@ -28,12 +28,12 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
     return () => window.clearInterval(timer);
   }, [fetchMemory]);
 
-  const postMortems = memory?.post_mortems ?? [];
-  const calibrationBins = memory?.calibration_bins ?? [];
+  const postMortems = useMemo(() => memory?.post_mortems ?? [], [memory]);
+  const calibrationBins = useMemo(() => memory?.calibration_bins ?? [], [memory]);
 
   const stats = useMemo(() => {
-    const cleanSkillWins = postMortems.filter((p) => p.verdict === 'CLEAN_SKILL_WIN').length;
-    const luckyWins = postMortems.filter((p) => p.verdict === 'LUCKY_WIN').length;
+    const cleanSkillWins = postMortems.filter((p) => p.verdict === 'LOW_ADVERSE_EXCURSION_WIN').length;
+    const luckyWins = postMortems.filter((p) => p.verdict === 'HIGH_ADVERSE_EXCURSION_WIN').length;
     const wins = closedPositions.filter((p) => p.realized_pnl > 0);
     const losses = closedPositions.filter((p) => p.realized_pnl <= 0);
     const winPct =
@@ -96,7 +96,7 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
         const cx = Math.round(50 + (maeNorm / 1.2) * 390);
         const cy = Math.round(170 - (mfeNorm / 1.2) * 140);
         const tone =
-          pm.verdict === 'LUCKY_WIN'
+          pm.verdict === 'HIGH_ADVERSE_EXCURSION_WIN'
             ? 'lucky'
             : pm.won
               ? 'skill'
@@ -117,29 +117,29 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-gutter-sm">
             <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-              Post-Mortem Epistemic Validation
+              Trade outcomes
             </h2>
             <span className="font-label text-label-sm px-2 py-0.5 rounded-sm bg-light-primary-subtle dark:bg-dark-primary-subtle text-light-on-primary-subtle dark:text-dark-on-primary-subtle">
-              LIVE TELEMETRY
+              RECENT EXITS
             </span>
           </div>
           <p className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-            Separates genuine structural skill from lucky variance using intratrade MFE/MAE attribution.
+            Groups outcomes by how far each position moved in its favour and against it.
           </p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-gutter-md font-mono tabular-nums">
           <div className="flex flex-col">
             <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Clean Skill Wins
+              Low-excursion wins
             </span>
             <span className="text-mono-lg text-light-profit dark:text-dark-profit">
-              {postMortems.length > 0 ? stats.cleanSkillWins : stats.winsCount} ({stats.winPct.toFixed(1)}%)
+              {postMortems.length ? stats.cleanSkillWins : '—'}
             </span>
           </div>
           <div className="flex flex-col">
             <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              Lucky Anomalies
+              High-excursion wins
             </span>
             <span className="text-mono-lg text-light-warning dark:text-dark-warning">
               {stats.luckyWins}
@@ -166,7 +166,7 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
               Brier Score
             </span>
             <span className="text-mono-lg text-light-primary dark:text-dark-primary">
-              {(memory?.brier_score ?? 0.25).toFixed(4)}
+              {memory?.calibration_samples ? memory.brier_score?.toFixed(4) ?? '—' : '—'}
             </span>
           </div>
         </div>
@@ -181,14 +181,14 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
           <header className="flex items-center justify-between gap-gutter-sm">
             <div className="flex flex-col gap-0.5">
               <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                Bayesian Confidence Calibration
+                Forecasts and observed win rates
               </h2>
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Predicted probability vs. empirical win rate ({memory?.calibration_samples ?? 0} samples)
               </span>
             </div>
             <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
-              ECE: {(memory?.ece ?? 0).toFixed(3)}
+              ECE: {memory?.calibration_samples ? (memory.ece?.toFixed(3) ?? '—') : '—'}
             </span>
           </header>
 
@@ -278,11 +278,11 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
             <div className="flex items-center gap-gutter-sm font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-light-profit dark:bg-dark-profit" />
-                Skill
+                Low excursion
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" />
-                Lucky
+                High excursion
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-light-loss dark:bg-dark-loss" />
@@ -416,7 +416,7 @@ export function MemoryLearningScreen({ closedPositions }: MemoryLearningScreenPr
                     <div className="flex items-center gap-gutter-xs">
                       <span
                         className={`font-label text-label-sm px-2 py-0.5 rounded-sm ${
-                          pm.verdict === 'LUCKY_WIN'
+                          pm.verdict === 'HIGH_ADVERSE_EXCURSION_WIN'
                             ? 'bg-light-warning-subtle dark:bg-dark-warning-subtle text-light-on-warning-subtle dark:text-dark-on-warning-subtle'
                             : pm.won
                               ? 'bg-light-profit-subtle dark:bg-dark-profit-subtle text-light-on-profit-subtle dark:text-dark-on-profit-subtle'

@@ -56,7 +56,8 @@ export function ExecutionBookScreen({
   const [search, setSearch] = useState('');
   const [instFilter, setInstFilter] = useState<'ALL' | 'NIFTY' | 'BANKNIFTY'>('ALL');
   const [pnlFilter, setPnlFilter] = useState<'ALL' | 'PROFIT' | 'LOSS'>('ALL');
-  const [selectedPos, setSelectedPos] = useState<Position | null>(null);
+  const [inspected, setSelectedPos] = useState<Position | null>(null);
+  const selectedPos = [...positions, ...closedPositions].find(pos => pos.id === inspected?.id) ?? inspected;
   const [exitingId, setExitingId] = useState<string | null>(null);
 
   const allPositions = useMemo(
@@ -269,7 +270,7 @@ export function ExecutionBookScreen({
                 <strong className="text-light-on-surface dark:text-dark-on-surface font-medium">
                   {marketState}
                 </strong>{' '}
-                (India VIX {vix.toFixed(2)}). Autonomous trades appear here as soon as Risk Gate approves an entry.
+                (India VIX {vix > 0 ? vix.toFixed(2) : '—'}). Autonomous trades appear here as soon as Risk Gate approves an entry.
               </p>
             </div>
             {(search || instFilter !== 'ALL' || pnlFilter !== 'ALL') && (
@@ -572,6 +573,35 @@ export function ExecutionBookScreen({
                 )}
               </dl>
             </div>
+
+            {selectedPos.status === 'OPEN' && (
+              <p className="font-mono text-mono-sm">
+                Last option mark · {selectedPos.marked_at
+                  ? new Date(selectedPos.marked_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'
+                  : 'Awaiting a verified quote'}
+              </p>
+            )}
+            {selectedPos.status === 'OPEN' && selectedPos.instrument.split('_').length === 3 && (
+              <form key={selectedPos.id} className="grid gap-2" onSubmit={async event => {
+                event.preventDefault();
+                const date = new FormData(event.currentTarget).get('expiry');
+                const [name, strike, kind] = selectedPos.instrument.split('_');
+                try {
+                  const response = await fetch('/api/v1/positions/' + selectedPos.id + '/resolve-contract', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ symbol: [name, date, strike, kind].join('_') }),
+                  });
+                  const data = await response.json();
+                  if (!response.ok) { onNotify('error', data.detail); return; }
+                  await onRefresh();
+                  onNotify('success', 'Contract expiry linked.');
+                } catch { onNotify('error', 'Could not verify the contract.'); }
+              }}>
+                <label htmlFor="legacy-expiry">Original contract expiry</label>
+                <input type="date" id="legacy-expiry" name="expiry" required />
+                <button type="submit">Link verified expiry</button>
+              </form>
+            )}
 
             {selectedPos.status.toUpperCase() === 'OPEN' && (
               <button

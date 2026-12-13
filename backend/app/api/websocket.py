@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import List
 from fastapi import WebSocket, WebSocketDisconnect
@@ -29,9 +30,9 @@ class TelemetryHub:
         })
 
         disconnected = []
-        for connection in self.active_connections:
+        for connection in self.active_connections.copy():
             try:
-                await connection.send_text(payload)
+                await asyncio.wait_for(connection.send_text(payload), timeout=1)
             except Exception:
                 disconnected.append(connection)
 

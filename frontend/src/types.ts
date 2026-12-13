@@ -21,6 +21,10 @@ export interface EquityPoint {
 }
 
 export interface AccountSummary {
+  quote_times?: Record<string, string>;
+  quote_max_age?: number;
+  quotes_fresh?: boolean;
+  quote_source?: string;
   account_id: string;
   total_equity: number;
   available_cash: number;
@@ -28,6 +32,8 @@ export interface AccountSummary {
   unrealized_pnl: number;
   realized_pnl: number;
   net_invested_capital?: number;
+  total_deposits?: number;
+  total_withdrawals?: number;
   open_positions_count: number;
   market_state: string;
   currency: string;
@@ -48,7 +54,6 @@ export interface EngineStatus {
   last_tick_at: string | null;
   market_state: string;
   operational_mode: string;
-  confidence_floor?: number;
   calibration_prior?: number;
 }
 
@@ -60,6 +65,7 @@ export interface Position {
   quantity: number;
   entry_price: number;
   current_price: number;
+  marked_at?: string | null;
   stop_loss: number;
   take_profit: number;
   capital_allocated?: number;
@@ -90,6 +96,10 @@ export interface OrderRecord {
 }
 
 export interface Decision {
+  entry_outcome?: { status: string; reason: string | null; contract: {
+    symbol: string; quantity: number; bid: number; ask: number; bid_qty: number; ask_qty: number;
+    modeled_fill: number; risk: number; reward: number; heuristic_expected_pnl?: number;
+  } | null };
   id: string;
   timestamp?: string;
   instrument: string;
@@ -140,7 +150,7 @@ export interface CandleBar {
   low: number;
   close: number;
   volume: number;
-  vwap: number;
+  vwap: number | null;
   ema20: number;
 }
 
@@ -209,10 +219,9 @@ export interface CalibrationBin {
 }
 
 export interface MemoryOverview {
-  brier_score: number;
-  ece?: number;
+  brier_score: number | null;
+  ece?: number | null;
   calibration_prior?: number;
-  confidence_floor?: number;
   calibration_samples: number;
   calibration_bins?: CalibrationBin[];
   episodic_cases_count: number;
@@ -234,6 +243,8 @@ export interface RiskOverview {
   max_portfolio_drawdown_pct: number;
   min_reward_risk_ratio: number;
   daily_loss_limit_inr: number;
+  daily_pnl: number;
+  current_drawdown_pct: number;
   single_trade_limit_inr: number;
   current_unrealized_pnl: number;
   risk_at_stop_inr: number;
@@ -247,7 +258,7 @@ export interface AnalyticsOverview {
   winning_trades: number;
   losing_trades: number;
   win_rate_pct: number;
-  profit_factor: number;
+  profit_factor: number | null;
   net_realized_pnl: number;
   gross_profit: number;
   gross_loss: number;
@@ -279,8 +290,6 @@ export interface RuntimeSettings {
   currency: string;
   data_provider: string;
   target_indices: string[];
-  lot_size_nifty: number;
-  lot_size_banknifty: number;
   slippage_bps: number;
   brokerage_per_order: number;
   stt_options_sell_pct: number;

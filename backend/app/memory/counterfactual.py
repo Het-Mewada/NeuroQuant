@@ -1,87 +1,53 @@
-import uuid
-from datetime import datetime
-from typing import Dict, Any, Optional
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.database import CounterfactualDB
+from app.core.clock import utc_now
+import json
+from datetime import timezone
+from app.core.state_machine import market_lifecycle
+from app.execution.position_manager import exit_decision
+from app.risk.formulas import calculate_slippage, order_charges
+from app.models.database import SignalOutcomeDB
+from sqlalchemy import select
+from app.models.database import CounterfactualDB, PendingShadowDB
 
 
 class CounterfactualEngine:
-    """
-    Shadow-evaluates trade opportunities rejected by the risk engine or decision filters.
-    Quantifies capital saved vs. alpha missed to avoid confirmation bias.
-    """
-
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session):
         self.session = session
-        # In-memory active shadow trackers: decision_id -> dict
-        self.active_shadows: Dict[str, dict] = {}
 
-    def register_rejected_trade(
-        self,
-        decision_id: str,
-        instrument: str,
-        shadow_entry_price: float,
-        stop_loss: float,
-        target: float,
-        side: str
-    ):
-        self.active_shadows[decision_id] = {
-            "id": str(uuid.uuid4()),
-            "decision_id": decision_id,
-            "instrument": instrument,
-            "shadow_entry_price": shadow_entry_price,
-            "stop_loss": stop_loss,
-            "target": target,
-            "side": side,
-            "started_at": datetime.utcnow(),
-            "max_adverse": 0.0,
-            "max_favorable": 0.0,
-            "is_resolved": False
-        }
+    async def register_rejected_trade(self, decision_id, instrument, shadow_entry_price, stop_loss, target, side, started_at=None):
+        self.session.add(PendingShadowDB(decision_id=decision_id, instrument=instrument,
+                                         underlying=instrument.split("_")[0], entry=shadow_entry_price,
+                                         stop=stop_loss, target=target, side=side, started_at=started_at or utc_now()))
+        await self.session.commit()
 
-    async def update_market_price(self, instrument: str, current_price: float):
-        now = datetime.utcnow()
-        resolved_keys = []
-
-        for dec_id, shadow in self.active_shadows.items():
-            if shadow["instrument"] != instrument or shadow["is_resolved"]:
+    async def update_quote(self, quote, now=None, force_flatten=False, exit_policy="book", trailing=True):
+        now = now or market_lifecycle.get_current_ist_time()
+        stamp = now.astimezone(timezone.utc).replace(tzinfo=None)
+        rows = await self.session.scalars(select(PendingShadowDB).where(PendingShadowDB.instrument == quote.symbol))
+        for trade in rows:
+            age = int((stamp - trade.started_at).total_seconds())
+            if age < 0:
                 continue
-
-            entry = shadow["shadow_entry_price"]
-            sl = shadow["stop_loss"]
-            tp = shadow["target"]
-            side = shadow["side"]
-
-            if side == "BUY":
-                pnl_points = current_price - entry
-                sl_hit = current_price <= sl
-                tp_hit = current_price >= tp
+            audit = await self.session.get(SignalOutcomeDB, trade.decision_id)
+            if audit and audit.contract_json:
+                costs = json.loads(audit.contract_json)
+                qty = costs["quantity"]
+                price = quote.bid if exit_policy == "book" else quote.ltp
+                action, trade.stop = exit_decision("LONG", price, trade.entry, trade.stop, trade.target,
+                    trade.started_at, now, force_flatten, trailing)
+                if not action:
+                    continue
+                exit_price = calculate_slippage(price, qty, quote.bid, quote.ask, "SELL", quote.bid_qty)
+                fees = costs["entry_fee"] + order_charges(exit_price, qty, "SELL")["total_friction"]
+                pnl = exit_price - trade.entry - fees / qty
             else:
-                pnl_points = entry - current_price
-                sl_hit = current_price >= sl
-                tp_hit = current_price <= tp
-
-            duration_sec = int((now - shadow["started_at"]).total_seconds())
-
-            # Check resolution (SL, TP, or 60-minute shadow timeout)
-            if sl_hit or tp_hit or duration_sec >= 3600:
-                shadow["is_resolved"] = True
-                resolved_keys.append(dec_id)
-
-                cf_record = CounterfactualDB(
-                    id=shadow["id"],
-                    decision_id=shadow["decision_id"],
-                    instrument=instrument,
-                    shadow_entry_price=entry,
-                    shadow_exit_price=current_price,
-                    hypothetical_pnl=round(pnl_points, 2),
-                    hypothetical_pnl_pct=round((pnl_points / entry) * 100.0, 2),
-                    tracking_duration_sec=duration_sec,
-                    evaluated_at=now
-                )
-                self.session.add(cf_record)
-
-        if resolved_keys:
-            await self.session.commit()
-            for k in resolved_keys:
-                self.active_shadows.pop(k, None)
+                # Legacy shadows have no recorded size or entry fees.
+                exit_price = quote.ltp
+                if min(trade.stop, trade.target) < exit_price < max(trade.stop, trade.target) and age < 3600:
+                    continue
+                pnl = (exit_price - trade.entry) * (1 if trade.side == "BUY" else -1)
+            self.session.add(CounterfactualDB(id=trade.decision_id, decision_id=trade.decision_id,
+                instrument=quote.symbol, shadow_entry_price=trade.entry, shadow_exit_price=exit_price,
+                hypothetical_pnl=round(pnl, 2), hypothetical_pnl_pct=round(100 * pnl / trade.entry, 2),
+                tracking_duration_sec=age, evaluated_at=stamp))
+            await self.session.delete(trade)
+        await self.session.commit()

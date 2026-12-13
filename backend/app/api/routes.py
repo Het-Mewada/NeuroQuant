@@ -1,17 +1,21 @@
+from app.core.clock import utc_now
 import json
 import urllib.request
-from datetime import datetime, timedelta
-from typing import List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional, Literal
+import asyncio
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, desc
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Annotated
+from sqlalchemy import select, desc, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
-from app.core.engine_state import engine_state
+from app.core.engine_state import engine_state, persist_controls
+from app.risk.equity import equity_metrics
 from app.core.state_machine import market_lifecycle
-from app.data.live_feed import live_feed
+from app.data.live_feed import live_feed, fresh
 from app.decision.calibration import calibrator
 from app.decision.patterns import pattern_detector
 from app.models.domain import Candle
@@ -24,7 +28,7 @@ from app.models.database import (
     AccountDB,
     PositionDB,
     OrderDB,
-    DecisionDB,
+    DecisionDB, SignalOutcomeDB,
     LedgerTransactionDB,
     CounterfactualDB,
     EquitySnapshotDB,
@@ -42,46 +46,59 @@ async def get_db():
         yield session
 
 
+def workspace_records(rows):
+    records = []
+    for row in rows:
+        record = {column.key: getattr(row, column.key) for column in row.__table__.columns}
+        for key, value in record.items():
+            if isinstance(value, datetime) and value.tzinfo is None:
+                record[key] = value.replace(tzinfo=timezone.utc)
+        records.append(record)
+    return records
+
+
 class CapitalActionRequest(BaseModel):
-    amount: float
-    account_id: str = "default_user"
+    amount: float = Field(gt=0, allow_inf_nan=False, multiple_of=0.01)
+    idempotency_key: str | None = Field(default=None, max_length=64)
+    account_id: Literal["default_user"] = "default_user"
 
 
 class ManualExitRequest(BaseModel):
-    account_id: str = "default_user"
+    account_id: Literal["default_user"] = "default_user"
 
 
 class EmergencyStopRequest(BaseModel):
     flatten: bool = True
-    account_id: str = "default_user"
+    account_id: Literal["default_user"] = "default_user"
 
 
 class PaperOrderRequest(BaseModel):
     underlying: str = "NIFTY"
     instrument: str
-    side: str = "BUY"
-    quantity: int
-    price: float
-    stop_loss: float
-    take_profit: float
-    account_id: str = "default_user"
+    side: Literal["BUY", "SELL"] = "BUY"
+    quantity: int = Field(gt=0)
+    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    request_id: str | None = Field(default=None, min_length=1, max_length=36)
+    stop_loss: float = Field(gt=0, allow_inf_nan=False)
+    take_profit: float = Field(gt=0, allow_inf_nan=False)
+    account_id: Literal["default_user"] = "default_user"
 
 
 class RiskConfigUpdate(BaseModel):
-    max_daily_loss_pct: Optional[float] = None
-    max_trade_risk_pct: Optional[float] = None
-    max_portfolio_drawdown_pct: Optional[float] = None
-    max_concurrent_positions: Optional[int] = None
-    min_reward_risk_ratio: Optional[float] = None
+    max_daily_loss_pct: Optional[float] = Field(default=None, ge=0.5, le=20)
+    max_trade_risk_pct: Optional[float] = Field(default=None, ge=0.25, le=10)
+    max_portfolio_drawdown_pct: Optional[float] = Field(default=None, ge=1, le=25)
+    max_concurrent_positions: Optional[int] = Field(default=None, ge=1, le=10)
+    min_reward_risk_ratio: Optional[float] = Field(default=None, ge=1, le=5)
 
 
 class SettingsUpdate(BaseModel):
     data_provider: Optional[str] = None
-    slippage_bps: Optional[float] = None
-    brokerage_per_order: Optional[float] = None
+    slippage_bps: Optional[float] = Field(default=None, ge=0, le=100)
+    brokerage_per_order: Optional[float] = Field(default=None, ge=0, le=200)
     telegram_enabled: Optional[bool] = None
-    lot_size_nifty: Optional[int] = None
-    lot_size_banknifty: Optional[int] = None
+    lot_size_nifty: Optional[int] = Field(default=None, ge=1, le=500)
+    lot_size_banknifty: Optional[int] = Field(default=None, ge=1, le=500)
 
 
 @router.get("/summary")
@@ -107,20 +124,15 @@ async def get_account_summary(db: AsyncSession = Depends(get_db)):
     closed_positions = closed_res.scalars().all()
     realized_pnl = sum(p.realized_pnl for p in closed_positions)
 
-    market_state = market_lifecycle.determine_state()
+    market_state = await asyncio.to_thread(market_lifecycle.determine_state)
 
     led_res = await db.execute(
         select(LedgerTransactionDB).where(LedgerTransactionDB.account_id == "default_user")
     )
-    net_invested = 0.0
-    for tx in led_res.scalars().all():
-        t = tx.tx_type.upper()
-        if "DEPOSIT" in t or "INITIAL" in t:
-            net_invested += abs(tx.amount)
-        elif "WITHDRAW" in t:
-            net_invested -= abs(tx.amount)
-    if net_invested <= 0:
-        net_invested = settings.INITIAL_VIRTUAL_CAPITAL
+    transactions = led_res.scalars().all()
+    deposits = sum(tx.amount for tx in transactions if tx.tx_type == "DEPOSIT")
+    withdrawals = -sum(tx.amount for tx in transactions if tx.tx_type == "WITHDRAWAL")
+    net_invested = account.total_equity - realized_pnl
 
     return {
         "account_id": account.id,
@@ -129,13 +141,19 @@ async def get_account_summary(db: AsyncSession = Depends(get_db)):
         "reserved_margin": round(account.reserved_margin, 2),
         "unrealized_pnl": round(unrealized_pnl, 2),
         "realized_pnl": round(realized_pnl, 2),
+        "total_deposits": round(deposits, 2),
+        "total_withdrawals": round(withdrawals, 2),
         "net_invested_capital": round(net_invested, 2),
         "open_positions_count": len(open_positions),
         "market_state": market_state.value,
         "currency": account.currency,
-        "nifty_spot": live_feed.spots.get("NIFTY", 22936.75),
+        "quote_source": live_feed.source(),
+        "quote_max_age": settings.MAX_QUOTE_AGE_SECONDS,
+        "quote_times": live_feed.timestamps,
+        "quotes_fresh": all(fresh(live_feed.timestamps.get(index)) for index in ("NIFTY", "BANKNIFTY")),
+        "nifty_spot": live_feed.spots.get("NIFTY"),
         "nifty_change_pct": live_feed.change_pcts.get("NIFTY", 0.0),
-        "banknifty_spot": live_feed.spots.get("BANKNIFTY", 54909.65),
+        "banknifty_spot": live_feed.spots.get("BANKNIFTY"),
         "banknifty_change_pct": live_feed.change_pcts.get("BANKNIFTY", 0.0),
         "vix": live_feed.vix,
         "vix_change_pct": live_feed.change_pcts.get("VIX", 0.0),
@@ -143,8 +161,8 @@ async def get_account_summary(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/equity-history")
-async def get_equity_history(range: str = "1D", db: AsyncSession = Depends(get_db)):
-    now = datetime.utcnow()
+async def get_equity_history(period: Annotated[str, Query(alias="range")] = "1D", db: AsyncSession = Depends(get_db)):
+    now = utc_now()
     cutoffs = {
         "1D": timedelta(days=1),
         "1W": timedelta(days=7),
@@ -152,21 +170,19 @@ async def get_equity_history(range: str = "1D", db: AsyncSession = Depends(get_d
         "3M": timedelta(days=90),
     }
     query = select(EquitySnapshotDB).where(EquitySnapshotDB.account_id == "default_user")
-    if range.upper() in cutoffs:
-        query = query.where(EquitySnapshotDB.timestamp >= now - cutoffs[range.upper()])
+    if period.upper() in cutoffs:
+        query = query.where(EquitySnapshotDB.timestamp >= now - cutoffs[period.upper()])
     query = query.order_by(EquitySnapshotDB.timestamp)
 
     res = await db.execute(query)
     rows = res.scalars().all()
 
-    # Downsample if very large
     if len(rows) > 120:
-        step = max(1, len(rows) // 120)
-        rows = rows[::step]
+        rows = [rows[round(i * (len(rows) - 1) / 119)] for i in range(120)]
 
     return [
         {
-            "timestamp": int(r.timestamp.timestamp() * 1000),
+            "timestamp": int(r.timestamp.replace(tzinfo=timezone.utc).timestamp() * 1000),
             "equity": round(r.equity, 2),
         }
         for r in rows
@@ -182,30 +198,29 @@ async def get_engine_status():
         "circuit_breaker_reason": engine_state.circuit_breaker_reason,
         "ticks_processed": engine_state.ticks_processed,
         "last_tick_at": engine_state.last_tick_at.isoformat() if engine_state.last_tick_at else None,
-        "market_state": market_lifecycle.determine_state().value,
+        "market_state": (await asyncio.to_thread(market_lifecycle.determine_state)).value,
         "operational_mode": settings.OPERATIONAL_MODE,
-        "confidence_floor": 0.65,
         "calibration_prior": 0.50,
     }
 
 
 @router.post("/engine/pause")
-async def pause_engine():
-    engine_state.entries_paused = True
+async def pause_engine(db: AsyncSession = Depends(get_db)):
+    await persist_controls(db, entries_paused=True)
     return {"status": "PAUSED", "entries_paused": True, "emergency_stopped": engine_state.emergency_stopped}
 
 
 @router.post("/engine/resume")
-async def resume_engine():
-    engine_state.entries_paused = False
-    engine_state.emergency_stopped = False
-    return {"status": "ACTIVE", "entries_paused": False, "emergency_stopped": False}
+async def resume_engine(db: AsyncSession = Depends(get_db)):
+    await persist_controls(db, entries_paused=False, emergency_stopped=False, flatten_pending=False)
+    return {"status": "BLOCKED" if engine_state.circuit_breaker_tripped else "ACTIVE",
+            "entries_paused": False, "emergency_stopped": False, "circuit_breaker_tripped": engine_state.circuit_breaker_tripped}
 
 
 @router.post("/engine/emergency-stop")
 async def emergency_stop_engine(req: EmergencyStopRequest, db: AsyncSession = Depends(get_db)):
-    engine_state.emergency_stopped = True
-    engine_state.entries_paused = True
+    await persist_controls(db, emergency_stopped=True, entries_paused=True, flatten_pending=req.flatten)
+    unresolved = []
     closed_count = 0
     if req.flatten:
         manager = PositionManager(db)
@@ -216,15 +231,20 @@ async def emergency_stop_engine(req: EmergencyStopRequest, db: AsyncSession = De
             )
         )
         for pos in pos_res.scalars().all():
-            bid = max(0.05, pos.current_price - 0.5)
-            ask = pos.current_price + 0.5
-            ok, _ = await manager.manual_exit_position(pos.id, bid, ask, req.account_id)
+            quote = await live_feed.quote(pos.underlying, pos.instrument)
+            if not quote:
+                unresolved.append(pos.id)
+                continue
+            bid, ask = quote.bid, quote.ask
+            ok, _ = await manager.manual_exit_position(pos.id, bid, ask, req.account_id,
+                quote.bid_qty if pos.direction == 'LONG' else quote.ask_qty, 'Emergency flatten')
             if ok:
                 closed_count += 1
     return {
         "status": "STOPPED",
         "emergency_stopped": True,
         "entries_paused": True,
+        "unresolved_positions": unresolved,
         "flattened_positions": closed_count,
     }
 
@@ -239,7 +259,7 @@ async def get_active_positions(db: AsyncSession = Depends(get_db)):
         )
         .order_by(desc(PositionDB.opened_at))
     )
-    return pos_res.scalars().all()
+    return workspace_records(pos_res.scalars())
 
 
 @router.get("/positions/history")
@@ -253,7 +273,7 @@ async def get_positions_history(limit: int = 50, db: AsyncSession = Depends(get_
         .order_by(desc(PositionDB.closed_at))
         .limit(limit)
     )
-    return pos_res.scalars().all()
+    return workspace_records(pos_res.scalars())
 
 
 @router.post("/positions/{position_id}/exit")
@@ -268,9 +288,12 @@ async def manual_exit_position(
     if not pos:
         raise HTTPException(status_code=404, detail="Position not found")
 
-    bid = max(0.05, pos.current_price - 0.5)
-    ask = pos.current_price + 0.5
-    success, msg = await manager.manual_exit_position(position_id, bid, ask, req.account_id)
+    quote = await live_feed.quote(pos.underlying, pos.instrument)
+    if not quote:
+        raise HTTPException(409, "A fresh bid and ask for this exact expiry are required to exit")
+    bid, ask = quote.bid, quote.ask
+    success, msg = await manager.manual_exit_position(position_id, bid, ask, req.account_id,
+        quote.bid_qty if pos.direction == 'LONG' else quote.ask_qty)
     if not success:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
@@ -281,34 +304,80 @@ async def get_orders(limit: int = 100, db: AsyncSession = Depends(get_db)):
     res = await db.execute(
         select(OrderDB).order_by(desc(OrderDB.submitted_at)).limit(limit)
     )
-    return res.scalars().all()
+    return workspace_records(res.scalars())
+
+
+class ResolveLegacyContract(BaseModel):
+    symbol: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/positions/{position_id}/resolve-contract")
+async def resolve_contract(position_id: str, req: ResolveLegacyContract, db: AsyncSession = Depends(get_db)):
+    pos = await db.get(PositionDB, position_id)
+    if not pos or pos.account_id != "default_user" or pos.status != "OPEN":
+        raise HTTPException(404, "Open position not found")
+    if pos.instrument == req.symbol:
+        return {"instrument": pos.instrument}
+    legacy = pos.instrument.split("_")
+    parts = req.symbol.split("_")
+    if len(legacy) != 3 or len(parts) != 4 or [parts[0], *parts[2:]] != legacy:
+        raise HTTPException(422, "Choose the same underlying, strike and option type with its verified expiry")
+    quote = await live_feed.quote(pos.underlying, req.symbol)
+    if not quote or quote.expiry < pos.opened_at.replace(tzinfo=timezone.utc).astimezone(market_lifecycle.tz).date().isoformat():
+        raise HTTPException(409, "The matching contract needs a current quote and a valid expiry")
+    pos.instrument = quote.symbol
+    await db.execute(update(OrderDB).where(OrderDB.position_id == pos.id).values(instrument=quote.symbol))
+    await db.commit()
+    return {"instrument": pos.instrument}
 
 
 @router.post("/orders/paper")
 async def place_paper_order(req: PaperOrderRequest, db: AsyncSession = Depends(get_db)):
-    if req.quantity <= 0 or req.price <= 0:
-        raise HTTPException(status_code=400, detail="Quantity and price must be positive")
-    side = OrderSide.BUY if req.side.upper() == "BUY" else OrderSide.SELL
+    if req.request_id:
+        existing = await db.get(OrderDB, req.request_id)
+        if existing:
+            position = await db.get(PositionDB, existing.position_id) if existing.position_id else None
+            if ((existing.instrument, existing.quantity, existing.side) != (req.instrument, req.quantity, req.side)
+                    or (position and (position.account_id != req.account_id or position.take_profit != req.take_profit
+                        or position.initial_stop_loss is not None and position.initial_stop_loss != req.stop_loss))):
+                raise HTTPException(409, "Order identifier already in use")
+            if existing.status != "FILLED":
+                raise HTTPException(409, existing.rejection_reason or existing.status)
+            return {"status": "FILLED", "position_id": existing.position_id, "order_id": existing.id,
+                    "fill_price": existing.price}
+    quote = await live_feed.quote(req.underlying.upper(), req.instrument)
+    if not quote:
+        raise HTTPException(409, "A fresh quote for the exact contract is required")
+    if req.quantity % quote.lot_size:
+        raise HTTPException(422, "Quantity must be a multiple of the contract lot size")
+    side = OrderSide(req.side)
+    price = quote.ask if side == OrderSide.BUY else quote.bid
+    valid_levels = req.stop_loss < price < req.take_profit if side == OrderSide.BUY else req.take_profit < price < req.stop_loss
+    if not valid_levels or min(req.stop_loss, req.take_profit) <= 0:
+        raise HTTPException(422, "Stop and target must bracket the entry price in the order direction")
     order = Order(
         instrument=req.instrument,
         side=side,
         order_type=OrderType.MARKET,
-        price=req.price,
+        price=price,
         quantity=req.quantity,
     )
+    if req.request_id:
+        order.id = req.request_id
     risk_gate = RiskEngineGate(db)
     approved, risk_reason = await risk_gate.evaluate_order_proposal(
         order=order,
         stop_loss=req.stop_loss,
         target=req.take_profit,
-        account_id=req.account_id,
+        account_id=req.account_id, quote=quote,
     )
     if not approved:
         raise HTTPException(status_code=400, detail=risk_reason or "Rejected by Risk Gate")
 
+    if not fresh(quote.quoted_at):
+        raise HTTPException(409, "Quote expired during risk checks")
     exec_engine = PaperExecutionEngine(db)
-    bid = max(0.05, round(req.price * 0.995, 2))
-    ask = round(req.price * 1.005, 2)
+    bid, ask = quote.bid, quote.ask
     pos_db, order_db = await exec_engine.execute_entry_order(
         order=order,
         bid=bid,
@@ -317,7 +386,7 @@ async def place_paper_order(req: PaperOrderRequest, db: AsyncSession = Depends(g
         take_profit=req.take_profit,
         underlying=req.underlying.upper(),
         account_id=req.account_id,
-        depth_vol=1000,
+        depth_vol=quote.ask_qty if side == OrderSide.BUY else quote.bid_qty,
     )
     if not pos_db:
         raise HTTPException(status_code=400, detail=order_db.rejection_reason or "Order rejected")
@@ -328,7 +397,7 @@ async def place_paper_order(req: PaperOrderRequest, db: AsyncSession = Depends(g
 async def deposit_capital(req: CapitalActionRequest, db: AsyncSession = Depends(get_db)):
     ledger = DoubleEntryLedger(db)
     try:
-        tx = await ledger.deposit(req.account_id, req.amount)
+        tx = await ledger.deposit(req.account_id, req.amount, req.idempotency_key)
         return {
             "status": "SUCCESS",
             "transaction_id": tx.id,
@@ -342,7 +411,7 @@ async def deposit_capital(req: CapitalActionRequest, db: AsyncSession = Depends(
 async def withdraw_capital(req: CapitalActionRequest, db: AsyncSession = Depends(get_db)):
     ledger = DoubleEntryLedger(db)
     try:
-        tx = await ledger.withdraw(req.account_id, req.amount)
+        tx = await ledger.withdraw(req.account_id, req.amount, req.idempotency_key)
         return {
             "status": "SUCCESS",
             "transaction_id": tx.id,
@@ -357,15 +426,24 @@ async def get_decisions(limit: int = 50, db: AsyncSession = Depends(get_db)):
     res = await db.execute(
         select(DecisionDB).order_by(desc(DecisionDB.timestamp)).limit(limit)
     )
-    return res.scalars().all()
+    records = workspace_records(res.scalars())
+    outcomes = await db.scalars(select(SignalOutcomeDB).where(
+        SignalOutcomeDB.decision_id.in_([row["id"] for row in records])))
+    by_id = {outcome.decision_id: outcome for outcome in outcomes}
+    for row in records:
+        outcome = by_id.get(row["id"])
+        if outcome:
+            row["entry_outcome"] = {"status": outcome.status, "reason": outcome.reason,
+                                    "contract": json.loads(outcome.contract_json or "null")}
+    return records
 
 
 @router.get("/ledger")
 async def get_ledger_history(limit: int = 100, db: AsyncSession = Depends(get_db)):
     res = await db.execute(
-        select(LedgerTransactionDB).order_by(desc(LedgerTransactionDB.created_at)).limit(limit)
+        select(LedgerTransactionDB).where(LedgerTransactionDB.account_id == "default_user").order_by(desc(LedgerTransactionDB.created_at)).limit(limit)
     )
-    return res.scalars().all()
+    return workspace_records(res.scalars())
 
 
 @router.get("/options/chain")
@@ -373,21 +451,21 @@ async def get_options_chain(underlying: str = "NIFTY"):
     underlying = underlying.upper()
     if underlying not in ["NIFTY", "BANKNIFTY"]:
         raise HTTPException(status_code=400, detail="Invalid underlying index")
-    chain = live_feed.generate_option_chain(underlying, num_strikes=5)
+    chain = await live_feed.generate_option_chain(underlying)
     return {
         "underlying": underlying,
-        "spot": live_feed.spots[underlying],
+        "spot": live_feed.spots.get(underlying),
         "spot_change_pct": live_feed.change_pcts.get(underlying, 0.0),
         "vix": live_feed.vix,
         "vix_change_pct": live_feed.change_pcts.get("VIX", 0.0),
-        "expiry": chain[0].expiry if chain else "WEEKLY",
-        "provenance": live_feed.chain_provenance.get(underlying, "Black-Scholes Model"),
+        "expiry": chain[0].expiry if chain else "—",
+        "provenance": (f"{chain[0].source} · " + ("Current" if all(fresh(c.quoted_at) for c in chain) else "Stale")) if chain else "Quote unavailable",
         "chain": [c.model_dump() for c in chain],
     }
 
 
 @router.get("/candles")
-async def get_market_candles(
+def get_market_candles(
     instrument: str = "NIFTY",
     interval: str = "5m",
     limit: int = 500,
@@ -464,12 +542,17 @@ async def get_market_candles(
     cum_vol = 0.0
     ema = None
     k = 2.0 / (20 + 1)
+    previous_day = None
     for bar in candles:
+        day = bar["timestamp"][:10]
+        if day != previous_day:
+            cum_pv = cum_vol = 0.0
+            previous_day = day
         typical = (bar["high"] + bar["low"] + bar["close"]) / 3.0
-        vol = max(1, bar["volume"])
+        vol = max(0, bar["volume"])
         cum_pv += typical * vol
         cum_vol += vol
-        bar["vwap"] = round(cum_pv / cum_vol, 2)
+        bar["vwap"] = round(cum_pv / cum_vol, 2) if cum_vol else None
         ema = bar["close"] if ema is None else (bar["close"] * k + ema * (1 - k))
         bar["ema20"] = round(ema, 2)
 
@@ -486,7 +569,7 @@ async def get_market_candles(
 
 @router.get("/patterns")
 async def get_detected_patterns(instrument: str = "NIFTY", interval: str = "5m", limit: int = 40):
-    candle_resp = await get_market_candles(instrument=instrument, interval=interval, limit=limit)
+    candle_resp = await asyncio.to_thread(get_market_candles, instrument=instrument, interval=interval, limit=limit)
     raw_bars = candle_resp["candles"]
     candle_objs = [
         Candle(
@@ -501,7 +584,7 @@ async def get_detected_patterns(instrument: str = "NIFTY", interval: str = "5m",
         )
         for b in raw_bars
     ]
-    vwap = raw_bars[-1]["vwap"] if raw_bars else 0.0
+    vwap = (raw_bars[-1]["vwap"] or 0.0) if raw_bars else 0.0
     analysis = pattern_detector.analyze(candle_objs, vwap=vwap)
     return {
         "instrument": candle_resp["instrument"],
@@ -566,10 +649,9 @@ async def get_memory_and_learning(db: AsyncSession = Depends(get_db)):
         })
 
     return {
-        "brier_score": calibrator.get_brier_score(),
-        "ece": round(ece, 4),
+        "brier_score": calibrator.get_brier_score() if total_samples else None,
+        "ece": round(ece, 4) if total_samples else None,
         "calibration_prior": 0.50,
-        "confidence_floor": 0.65,
         "calibration_samples": total_samples,
         "calibration_bins": calibration_bins,
         "episodic_cases_count": len(vector_store.cases),
@@ -581,13 +663,13 @@ async def get_memory_and_learning(db: AsyncSession = Depends(get_db)):
                 "instrument": pm.instrument,
                 "realized_pnl": pm.realized_pnl,
                 "won": pm.won,
-                "verdict": pm.verdict,
+                "verdict": {"CLEAN_SKILL_WIN": "LOW_ADVERSE_EXCURSION_WIN", "LUCKY_WIN": "HIGH_ADVERSE_EXCURSION_WIN"}.get(pm.verdict, pm.verdict),
                 "fee_drag_pct": pm.fee_drag_pct,
                 "mae_ratio": pm.mae_ratio,
                 "mfe_ratio": pm.mfe_ratio,
                 "forecast_prob": pm.forecast_prob,
                 "insight": pm.insight,
-                "created_at": pm.created_at.isoformat() if pm.created_at else None,
+                "created_at": pm.created_at.replace(tzinfo=timezone.utc).isoformat() if pm.created_at else None,
             }
             for pm in post_mortems
         ],
@@ -603,7 +685,7 @@ async def get_memory_and_learning(db: AsyncSession = Depends(get_db)):
                 "hypothetical_pnl": c.hypothetical_pnl,
                 "hypothetical_pnl_pct": c.hypothetical_pnl_pct,
                 "tracking_duration_sec": c.tracking_duration_sec,
-                "evaluated_at": c.evaluated_at.isoformat() if c.evaluated_at else None,
+                "evaluated_at": c.evaluated_at.replace(tzinfo=timezone.utc).isoformat() if c.evaluated_at else None,
             }
             for c in counterfactuals
         ],
@@ -623,14 +705,15 @@ async def get_risk_overview(db: AsyncSession = Depends(get_db)):
     open_positions = pos_res.scalars().all()
     unrealized_pnl = sum(p.unrealized_pnl for p in open_positions)
     effective_equity = account.total_equity + unrealized_pnl
-    risk_at_stop = sum(abs(p.entry_price - p.stop_loss) * p.quantity for p in open_positions)
-    daily_loss_limit_inr = round(account.total_equity * (settings.MAX_DAILY_LOSS_PCT / 100.0), 2)
+    risk_at_stop = sum(max(0, p.entry_price - p.stop_loss if p.direction == "LONG" else p.stop_loss - p.entry_price) * p.quantity for p in open_positions)
+    daily_pnl, day_open, current_dd, _ = await equity_metrics(db, account.id, effective_equity)
+    daily_loss_limit_inr = round(day_open * (settings.MAX_DAILY_LOSS_PCT / 100.0), 2)
     single_trade_limit_inr = round(account.total_equity * (settings.MAX_TRADE_RISK_PCT / 100.0), 2)
 
     return {
         "circuit_breaker_tripped": engine_state.circuit_breaker_tripped,
         "circuit_breaker_reason": engine_state.circuit_breaker_reason,
-        "market_state": market_lifecycle.determine_state().value,
+        "market_state": (await asyncio.to_thread(market_lifecycle.determine_state)).value,
         "open_positions_count": len(open_positions),
         "max_concurrent_positions": settings.MAX_CONCURRENT_POSITIONS,
         "max_daily_loss_pct": settings.MAX_DAILY_LOSS_PCT,
@@ -638,6 +721,8 @@ async def get_risk_overview(db: AsyncSession = Depends(get_db)):
         "max_portfolio_drawdown_pct": settings.MAX_PORTFOLIO_DRAWDOWN_PCT,
         "min_reward_risk_ratio": settings.MIN_REWARD_RISK_RATIO,
         "daily_loss_limit_inr": daily_loss_limit_inr,
+        "daily_pnl": round(daily_pnl, 2),
+        "current_drawdown_pct": round(current_dd, 2),
         "single_trade_limit_inr": single_trade_limit_inr,
         "current_unrealized_pnl": round(unrealized_pnl, 2),
         "risk_at_stop_inr": round(risk_at_stop, 2),
@@ -679,34 +764,21 @@ async def update_risk_config(req: RiskConfigUpdate, db: AsyncSession = Depends(g
 
 
 @router.post("/risk/reset-breaker")
-async def reset_circuit_breaker():
-    engine_state.circuit_breaker_tripped = False
-    engine_state.circuit_breaker_reason = None
+async def reset_circuit_breaker(db: AsyncSession = Depends(get_db)):
+    await persist_controls(db, circuit_breaker_tripped=False, circuit_breaker_reason=None)
     return {"status": "RESET", "circuit_breaker_tripped": False}
 
 
 @router.get("/analytics")
-async def get_performance_analytics(db: AsyncSession = Depends(get_db)):
-    closed_res = await db.execute(
-        select(PositionDB)
-        .where(
-            PositionDB.account_id == "default_user",
-            PositionDB.status == PositionStatus.CLOSED.value,
-        )
-        .order_by(PositionDB.closed_at)
-    )
-    closed = closed_res.scalars().all()
-
-    open_res = await db.execute(
-        select(PositionDB).where(
-            PositionDB.account_id == "default_user",
-            PositionDB.status == PositionStatus.OPEN.value,
-        )
-    )
-    open_positions = open_res.scalars().all()
-
-    orders_res = await db.execute(select(OrderDB))
-    orders = orders_res.scalars().all()
+async def get_performance_analytics(db: AsyncSession = Depends(get_db), underlying: Literal["ALL", "NIFTY", "BANKNIFTY"] = "ALL"):
+    scope = [PositionDB.account_id == "default_user"]
+    if underlying != "ALL":
+        scope.append(PositionDB.underlying == underlying)
+    positions = (await db.scalars(select(PositionDB).where(*scope).order_by(PositionDB.closed_at))).all()
+    closed = [p for p in positions if p.status == PositionStatus.CLOSED.value]
+    open_positions = [p for p in positions if p.status == PositionStatus.OPEN.value]
+    orders = (await db.scalars(select(OrderDB).join(PositionDB, PositionDB.id == OrderDB.position_id)
+                               .where(*scope))).all()
 
     wins = [p for p in closed if p.realized_pnl > 0]
     losses = [p for p in closed if p.realized_pnl <= 0]
@@ -716,7 +788,7 @@ async def get_performance_analytics(db: AsyncSession = Depends(get_db)):
     total_fees = sum(p.total_fees for p in closed) + sum(p.total_fees for p in open_positions)
     total_slippage = sum(o.slippage_paid for o in orders)
     win_rate = (len(wins) / len(closed) * 100.0) if closed else 0.0
-    profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (gross_profit if gross_profit > 0 else 0.0)
+    profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else None
     avg_win = (gross_profit / len(wins)) if wins else 0.0
     avg_loss = (gross_loss / len(losses)) if losses else 0.0
 
@@ -733,11 +805,17 @@ async def get_performance_analytics(db: AsyncSession = Depends(get_db)):
         if dd > max_dd_pct:
             max_dd_pct = dd
         curve.append({
-            "timestamp": p.closed_at.isoformat() if p.closed_at else p.opened_at.isoformat(),
+            "timestamp": (p.closed_at or p.opened_at).isoformat() + "Z",
             "equity": round(cum, 2),
             "pnl": round(p.realized_pnl, 2),
             "instrument": p.instrument,
         })
+
+    if underlying == "ALL":
+        account = await DoubleEntryLedger(db).get_or_create_account()
+        marked = account.total_equity + sum(p.unrealized_pnl for p in open_positions)
+        _, _, _, snapshot_dd = await equity_metrics(db, account.id, marked)
+        max_dd_pct = max(max_dd_pct, snapshot_dd)
 
     # Breakdown by underlying
     by_underlying = {}
@@ -755,7 +833,7 @@ async def get_performance_analytics(db: AsyncSession = Depends(get_db)):
         "winning_trades": len(wins),
         "losing_trades": len(losses),
         "win_rate_pct": round(win_rate, 2),
-        "profit_factor": round(profit_factor, 2),
+        "profit_factor": round(profit_factor, 2) if profit_factor is not None else None,
         "net_realized_pnl": round(net_realized, 2),
         "gross_profit": round(gross_profit, 2),
         "gross_loss": round(gross_loss, 2),
@@ -779,8 +857,6 @@ async def get_runtime_settings():
         "currency": settings.CURRENCY,
         "data_provider": settings.DATA_PROVIDER,
         "target_indices": settings.TARGET_INDICES,
-        "lot_size_nifty": settings.LOT_SIZE_NIFTY,
-        "lot_size_banknifty": settings.LOT_SIZE_BANKNIFTY,
         "slippage_bps": settings.SLIPPAGE_BPS,
         "brokerage_per_order": settings.BROKERAGE_PER_ORDER,
         "stt_options_sell_pct": settings.STT_OPTIONS_SELL_PCT,
@@ -789,7 +865,7 @@ async def get_runtime_settings():
         "stamp_duty_buy_pct": settings.STAMP_DUTY_BUY_PCT,
         "telegram_enabled": settings.TELEGRAM_ENABLED,
         "telegram_configured": bool(settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHAT_ID),
-        "upstox_configured": bool(settings.UPSTOX_API_KEY),
+        "upstox_configured": bool(settings.UPSTOX_ACCESS_TOKEN),
         "angel_configured": bool(settings.ANGEL_API_KEY),
         "schedule": {
             "market_tz": settings.MARKET_TZ,
@@ -805,7 +881,15 @@ async def get_runtime_settings():
 
 @router.patch("/settings")
 async def update_runtime_settings(req: SettingsUpdate, db: AsyncSession = Depends(get_db)):
-    if req.data_provider is not None and req.data_provider in ("mock", "upstox", "angelone"):
+    if req.lot_size_nifty is not None or req.lot_size_banknifty is not None:
+        raise HTTPException(422, "The instrument master supplies lot sizes for each expiry")
+    if req.data_provider is not None:
+        if req.data_provider not in ("mock", "upstox"):
+            raise HTTPException(422, "Unsupported data provider")
+        if req.data_provider == "upstox" and not settings.UPSTOX_ACCESS_TOKEN:
+            raise HTTPException(422, "Set UPSTOX_ACCESS_TOKEN on the server first")
+        if settings.DATA_PROVIDER != req.data_provider:
+            live_feed.clear_quotes()
         settings.DATA_PROVIDER = req.data_provider
         await _persist_config(db, "DATA_PROVIDER", req.data_provider)
     if req.slippage_bps is not None and 0.0 <= req.slippage_bps <= 100.0:
@@ -817,11 +901,5 @@ async def update_runtime_settings(req: SettingsUpdate, db: AsyncSession = Depend
     if req.telegram_enabled is not None:
         settings.TELEGRAM_ENABLED = req.telegram_enabled
         await _persist_config(db, "TELEGRAM_ENABLED", req.telegram_enabled)
-    if req.lot_size_nifty is not None and 1 <= req.lot_size_nifty <= 500:
-        settings.LOT_SIZE_NIFTY = req.lot_size_nifty
-        await _persist_config(db, "LOT_SIZE_NIFTY", req.lot_size_nifty)
-    if req.lot_size_banknifty is not None and 1 <= req.lot_size_banknifty <= 500:
-        settings.LOT_SIZE_BANKNIFTY = req.lot_size_banknifty
-        await _persist_config(db, "LOT_SIZE_BANKNIFTY", req.lot_size_banknifty)
     await db.commit()
     return {"status": "UPDATED"}

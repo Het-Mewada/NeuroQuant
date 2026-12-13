@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { OctagonAlert, Pause, Play } from 'lucide-react';
 import { TradingCandlestickChart } from '../charts/TradingCandlestickChart';
 import type {
@@ -80,58 +80,61 @@ export function TerminalScreen({
   const [actionBusy, setActionBusy] = useState(false);
   const [countdownText, setCountdownText] = useState<string>('00:00');
 
-  const fetchCandlesAndPatterns = useCallback(async () => {
-    setLoadingCandles(true);
-    try {
-      const [cRes, pRes] = await Promise.all([
-        fetch(
-          `${BACKEND_HTTP}/api/v1/candles?instrument=${selectedInstrument}&interval=${interval}&session=today&limit=500`
-        ),
-        fetch(
-          `${BACKEND_HTTP}/api/v1/patterns?instrument=${selectedInstrument}&interval=${interval}&limit=50`
-        ),
-      ]);
-      if (cRes.ok) {
-        const data = await cRes.json();
-        setCandles(data.candles || []);
-        setPrevClose(typeof data.prev_close === 'number' ? data.prev_close : null);
-      }
-      if (pRes.ok) {
-        setPatternScan(await pRes.json());
-      }
-    } catch {
-      // keep existing candles
-    } finally {
-      setLoadingCandles(false);
-    }
-  }, [selectedInstrument, interval]);
-
   useEffect(() => {
-    fetchCandlesAndPatterns();
-    const t = window.setInterval(fetchCandlesAndPatterns, 30000);
-    return () => window.clearInterval(t);
-  }, [fetchCandlesAndPatterns]);
+    const controller = new AbortController();
+    let timer: number;
+    const refresh = async () => {
+      try {
+        const query = '?instrument=' + selectedInstrument + '&interval=' + interval;
+        const [candlesRes, patternsRes] = await Promise.all([
+          fetch(BACKEND_HTTP + '/api/v1/candles' + query + '&session=today&limit=500', { signal: controller.signal }),
+          fetch(BACKEND_HTTP + '/api/v1/patterns' + query + '&limit=50', { signal: controller.signal }),
+        ]);
+        if (candlesRes.ok) {
+          const data = await candlesRes.json();
+          if (controller.signal.aborted) return;
+          setCandles(data.candles ?? []);
+          setPrevClose(data.prev_close ?? null);
+        }
+        if (patternsRes.ok) {
+          const data = await patternsRes.json();
+          if (!controller.signal.aborted) setPatternScan(data);
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingCandles(false);
+          timer = window.setTimeout(refresh, 30000);
+        }
+      }
+    };
+    setCandles([]);
+    setPatternScan(null);
+    setLoadingCandles(true);
+    void refresh();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [selectedInstrument, interval]);
 
   // Live tick integration: update forming candle or create new candle on bucket rollover
   useEffect(() => {
     if (!lastTickEvent || lastTickEvent.instrument !== selectedInstrument) return;
     const isMarketOpen =
-      marketState.toUpperCase().includes('OPEN') ||
+      marketState === 'ACTIVE_TRADING' || marketState.toUpperCase().includes('OPEN') ||
       marketState.toUpperCase().includes('WIND');
     if (!isMarketOpen) return;
 
     const bucketMs = INTERVAL_MS[interval];
     const parsedTs = Date.parse(lastTickEvent.timestamp);
-    const tickMs = Number.isNaN(parsedTs) ? Date.now() : parsedTs;
+    if (Number.isNaN(parsedTs)) return;
+    const tickMs = parsedTs;
     const tickBucketMs = Math.floor(tickMs / bucketMs) * bucketMs;
     const price = lastTickEvent.ltp;
     if (!(price > 0)) return;
 
-    let rolledNewCandle = false;
 
     setCandles((prev) => {
       if (prev.length === 0) {
-        rolledNewCandle = true;
         return [
           {
             timestamp: new Date(tickBucketMs).toISOString(),
@@ -140,7 +143,7 @@ export function TerminalScreen({
             low: price,
             close: price,
             volume: lastTickEvent.volume || 0,
-            vwap: price,
+            vwap: lastTickEvent.volume > 0 ? price : null,
             ema20: price,
           },
         ];
@@ -155,7 +158,6 @@ export function TerminalScreen({
       const k = 2 / 21;
 
       if (tickBucketMs > lastBucketMs) {
-        rolledNewCandle = true;
         const nextEma = Number((price * k + last.ema20 * (1 - k)).toFixed(2));
         return [
           ...prev,
@@ -188,62 +190,17 @@ export function TerminalScreen({
       return prev;
     });
 
-    if (rolledNewCandle) {
-      fetch(
-        `${BACKEND_HTTP}/api/v1/patterns?instrument=${selectedInstrument}&interval=${interval}&limit=50`
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((p) => {
-          if (p) setPatternScan(p);
-        })
-        .catch(() => {});
-    }
   }, [lastTickEvent, selectedInstrument, interval, marketState]);
 
-  // 1-second candle countdown timer & automatic bucket rollover while market is open
   useEffect(() => {
-    const bucketMs = INTERVAL_MS[interval];
-    const isMarketOpen =
-      marketState.toUpperCase().includes('OPEN') ||
-      marketState.toUpperCase().includes('WIND');
-
     const updateTimer = () => {
-      const now = Date.now();
-      const rem = bucketMs - (now % bucketMs);
-      setCountdownText(formatCountdown(rem));
-
-      if (isMarketOpen) {
-        const currentBucketMs = Math.floor(now / bucketMs) * bucketMs;
-        setCandles((prev) => {
-          if (prev.length === 0) return prev;
-          const last = prev[prev.length - 1];
-          const lastMs = Date.parse(last.timestamp);
-          if (Number.isNaN(lastMs)) return prev;
-          const lastBucketMs = Math.floor(lastMs / bucketMs) * bucketMs;
-          if (currentBucketMs > lastBucketMs) {
-            return [
-              ...prev,
-              {
-                timestamp: new Date(currentBucketMs).toISOString(),
-                open: last.close,
-                high: last.close,
-                low: last.close,
-                close: last.close,
-                volume: 0,
-                vwap: last.vwap,
-                ema20: last.ema20,
-              },
-            ];
-          }
-          return prev;
-        });
-      }
+      const bucket = INTERVAL_MS[interval];
+      setCountdownText(formatCountdown(bucket - Date.now() % bucket));
     };
-
     updateTimer();
     const timer = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(timer);
-  }, [interval, marketState]);
+  }, [interval]);
 
   const handleEngineAction = async (endpoint: 'pause' | 'resume' | 'emergency-stop') => {
     setActionBusy(true);
@@ -257,13 +214,14 @@ export function TerminalScreen({
         const err = await res.json().catch(() => ({}));
         onNotify('error', err.detail || `Engine ${endpoint} failed`);
       } else {
+        const result = await res.json();
         onNotify(
           endpoint === 'emergency-stop' ? 'error' : 'info',
           endpoint === 'resume'
-            ? 'Autonomous engine resumed.'
+            ? (result.circuit_breaker_tripped ? 'Entries remain blocked by the circuit breaker.' : 'Autonomous engine resumed.')
             : endpoint === 'pause'
               ? 'New autonomous entries paused.'
-              : 'Emergency stop activated and open positions flattened.'
+              : 'Engine stopped. Closed ' + result.flattened_positions + ' positions. Awaiting quotes for ' + result.unresolved_positions.length + '.'
         );
         await onRefreshEngine();
       }
@@ -281,8 +239,7 @@ export function TerminalScreen({
 
   const latestDecision = useMemo(() => {
     return (
-      decisions.find((d) => d.instrument.toUpperCase().includes(selectedInstrument)) ??
-      decisions[0] ??
+      decisions.find((d) => d.instrument.toUpperCase() === selectedInstrument) ??
       null
     );
   }, [decisions, selectedInstrument]);
@@ -291,8 +248,8 @@ export function TerminalScreen({
 
   const isStopped = Boolean(engineStatus?.emergency_stopped || engineStatus?.circuit_breaker_tripped);
   const isPaused = Boolean(engineStatus?.entries_paused);
-  const statusLabel = isStopped
-    ? 'ENGINE HALTED · EMERGENCY STOP'
+  const statusLabel = !engineStatus ? 'AWAITING ENGINE STATUS' : isStopped
+    ? (engineStatus?.emergency_stopped ? 'EMERGENCY STOP' : 'CIRCUIT BREAKER TRIPPED')
     : isPaused
       ? 'ENTRIES PAUSED · MONITORING'
       : 'ENGINE ACTIVE · MONITORING';
@@ -300,8 +257,6 @@ export function TerminalScreen({
   const calProb =
     latestDecision?.calibrated_probability ?? latestDecision?.calibrated_prob ?? 0;
   const probPct = Math.max(0, Math.min(100, Math.round(calProb * 100)));
-  const threshold = engineStatus?.confidence_floor ?? 0.65;
-  const edge = calProb - threshold;
   const biasLabel = !latestDecision
     ? 'AWAITING'
     : latestDecision.action.includes('LONG')
@@ -424,14 +379,14 @@ export function TerminalScreen({
             </span>
           </header>
 
-          {/* Calibrated Probability Bar */}
+          {/* Heuristic Score Bar */}
           <div className="pb-gutter-sm border-b border-light-border dark:border-dark-border flex flex-col gap-2">
             <div className="flex items-baseline justify-between">
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-                Calibrated Probability
+                Heuristic Score
               </span>
               <span className="font-mono text-headline-md tabular-nums text-light-primary dark:text-dark-primary">
-                {calProb.toFixed(2)}
+                {latestDecision ? calProb.toFixed(2) : '—'}
               </span>
             </div>
             <div className="relative h-2 w-full rounded-sm bg-light-surface-secondary dark:bg-dark-surface-secondary overflow-hidden">
@@ -440,13 +395,7 @@ export function TerminalScreen({
                 className="h-full bg-light-primary dark:bg-dark-primary"
               />
             </div>
-            <div className="flex items-center justify-between font-mono text-mono-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              <span>Threshold: {threshold.toFixed(2)}</span>
-              <span>
-                {edge >= 0 ? '+' : ''}
-                {edge.toFixed(2)} Edge
-              </span>
-            </div>
+
           </div>
 
           {/* Quantitative Metrics List */}
@@ -477,7 +426,7 @@ export function TerminalScreen({
                 Volatility Regime
               </dt>
               <dd className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface text-right">
-                {latestDecision?.regime || 'Awaiting'} (VIX {vix.toFixed(2)})
+                {latestDecision?.regime || 'Awaiting'} (VIX {vix > 0 ? vix.toFixed(2) : '—'})
               </dd>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-gutter-sm">

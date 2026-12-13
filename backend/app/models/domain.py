@@ -1,3 +1,4 @@
+from app.core.clock import utc_now
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, Optional
@@ -84,6 +85,10 @@ class Candle(BaseModel):
 
 
 class OptionContract(BaseModel):
+    quoted_at: datetime | None = None
+    source: str = ""
+    bid_qty: int = 0
+    ask_qty: int = 0
     symbol: str
     underlying: str
     strike: float
@@ -115,7 +120,7 @@ class Order(BaseModel):
     slippage_paid: float = 0.0
     fee_incurred: float = 0.0
     rejection_reason: Optional[str] = None
-    submitted_at: datetime = Field(default_factory=datetime.utcnow)
+    submitted_at: datetime = Field(default_factory=utc_now)
     executed_at: Optional[datetime] = None
 
 
@@ -135,7 +140,7 @@ class Position(BaseModel):
     total_fees: float = 0.0
     status: PositionStatus = PositionStatus.OPEN
     exit_reason: Optional[str] = None
-    opened_at: datetime = Field(default_factory=datetime.utcnow)
+    opened_at: datetime = Field(default_factory=utc_now)
     closed_at: Optional[datetime] = None
 
 
@@ -146,12 +151,12 @@ class LedgerTransaction(BaseModel):
     balance_after: float
     idempotency_key: str
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
 
 
 class DecisionRecord(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=utc_now)
     instrument: str
     action: DecisionAction
     raw_confidence: float

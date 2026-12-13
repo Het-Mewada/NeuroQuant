@@ -1,6 +1,7 @@
+from app.core.clock import utc_now
 from datetime import datetime
 from sqlalchemy import (
-    Column, String, Float, Integer, DateTime, Text, Boolean, ForeignKey, text
+    inspect, Column, String, Float, Integer, DateTime, Text, Boolean, ForeignKey, text
 )
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
@@ -17,8 +18,8 @@ class AccountDB(Base):
     available_cash = Column(Float, nullable=False, default=500000.0)
     reserved_margin = Column(Float, nullable=False, default=0.0)
     currency = Column(String(10), default="INR")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class LedgerTransactionDB(Base):
@@ -31,7 +32,7 @@ class LedgerTransactionDB(Base):
     balance_after = Column(Float, nullable=False)
     idempotency_key = Column(String(64), unique=True, nullable=False, index=True)
     metadata_json = Column(Text, default="{}")
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
 
 
 class PositionDB(Base):
@@ -47,6 +48,8 @@ class PositionDB(Base):
     current_price = Column(Float, nullable=False)
     stop_loss = Column(Float, nullable=False)
     take_profit = Column(Float, nullable=False)
+    initial_stop_loss = Column(Float, nullable=True)
+    marked_at = Column(DateTime, nullable=True)
     capital_allocated = Column(Float, nullable=False)
     unrealized_pnl = Column(Float, default=0.0)
     realized_pnl = Column(Float, default=0.0)
@@ -55,7 +58,7 @@ class PositionDB(Base):
     max_adverse_excursion = Column(Float, default=0.0)
     status = Column(String(16), default="OPEN", index=True)
     exit_reason = Column(String(128), nullable=True)
-    opened_at = Column(DateTime, default=datetime.utcnow, index=True)
+    opened_at = Column(DateTime, default=utc_now, index=True)
     closed_at = Column(DateTime, nullable=True)
 
 
@@ -74,7 +77,7 @@ class OrderDB(Base):
     slippage_paid = Column(Float, default=0.0)
     fee_incurred = Column(Float, default=0.0)
     rejection_reason = Column(String(256), nullable=True)
-    submitted_at = Column(DateTime, default=datetime.utcnow, index=True)
+    submitted_at = Column(DateTime, default=utc_now, index=True)
     executed_at = Column(DateTime, nullable=True)
 
 
@@ -82,7 +85,7 @@ class DecisionDB(Base):
     __tablename__ = "decisions"
 
     id = Column(String(36), primary_key=True)
-    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+    timestamp = Column(DateTime, default=utc_now, index=True)
     instrument = Column(String(64), nullable=False, index=True)
     action = Column(String(32), nullable=False)
     raw_confidence = Column(Float, nullable=False)
@@ -105,7 +108,28 @@ class CounterfactualDB(Base):
     hypothetical_pnl = Column(Float, nullable=True)
     hypothetical_pnl_pct = Column(Float, nullable=True)
     tracking_duration_sec = Column(Integer, default=0)
-    evaluated_at = Column(DateTime, default=datetime.utcnow, index=True)
+    evaluated_at = Column(DateTime, default=utc_now, index=True)
+
+
+class SignalOutcomeDB(Base):
+    __tablename__ = "signal_outcomes"
+    decision_id = Column(String(36), primary_key=True)
+    status = Column(String(32), nullable=False)
+    reason = Column(Text, nullable=True)
+    contract_json = Column(Text, nullable=True)
+
+
+class PendingShadowDB(Base):
+    __tablename__ = "pending_shadows"
+
+    decision_id = Column(String(36), primary_key=True)
+    instrument = Column(String(96), nullable=False, index=True)
+    underlying = Column(String(32), nullable=False)
+    entry = Column(Float, nullable=False)
+    stop = Column(Float, nullable=False)
+    target = Column(Float, nullable=False)
+    side = Column(String(4), nullable=False)
+    started_at = Column(DateTime, default=utc_now, nullable=False)
 
 
 class CandleDB(Base):
@@ -131,7 +155,7 @@ class EquitySnapshotDB(Base):
     equity = Column(Float, nullable=False)
     unrealized_pnl = Column(Float, default=0.0)
     realized_pnl = Column(Float, default=0.0)
-    timestamp = Column(DateTime, default=datetime.utcnow, index=True)
+    timestamp = Column(DateTime, default=utc_now, index=True)
 
 
 class PostMortemDB(Base):
@@ -148,7 +172,7 @@ class PostMortemDB(Base):
     mfe_ratio = Column(Float, default=0.0)
     forecast_prob = Column(Float, default=0.5)
     insight = Column(Text, default="")
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
 
 
 class EpisodicMemoryDB(Base):
@@ -162,7 +186,7 @@ class EpisodicMemoryDB(Base):
     outcome_pnl = Column(Float, nullable=False)
     outcome_won = Column(Boolean, nullable=False)
     return_r = Column(Float, default=0.0)
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
 
 
 class RuntimeConfigDB(Base):
@@ -170,7 +194,7 @@ class RuntimeConfigDB(Base):
 
     key = Column(String(64), primary_key=True)
     value = Column(Text, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 engine = create_async_engine(settings.DATABASE_URL, echo=settings.DEBUG)
@@ -181,8 +205,12 @@ async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         # Idempotent migration for existing SQLite databases missing MFE/MAE columns
-        res = await conn.execute(text("PRAGMA table_info(positions)"))
-        existing_cols = {row[1] for row in res.fetchall()}
+        columns = await conn.run_sync(lambda sync: inspect(sync).get_columns("positions"))
+        existing_cols = {column["name"] for column in columns}
+        if "marked_at" not in existing_cols:
+            await conn.execute(text("ALTER TABLE positions ADD COLUMN marked_at DATETIME" if conn.dialect.name == "sqlite" else "ALTER TABLE positions ADD COLUMN marked_at TIMESTAMP"))
+        if "initial_stop_loss" not in existing_cols:
+            await conn.execute(text("ALTER TABLE positions ADD COLUMN initial_stop_loss FLOAT"))
         if "max_favorable_excursion" not in existing_cols:
             await conn.execute(
                 text("ALTER TABLE positions ADD COLUMN max_favorable_excursion FLOAT DEFAULT 0.0")

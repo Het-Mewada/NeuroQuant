@@ -1,3 +1,4 @@
+from app.core.workspace import Scoped
 from datetime import time
 from typing import List
 from pydantic import Field
@@ -71,7 +72,6 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
 
-    OPERATOR_PASSWORD: str = "asd"
     UPSTOX_ACCESS_TOKEN: str = ""
     MAX_QUOTE_AGE_SECONDS: int = 90
     RESEARCH_RECORDING_DIR: str = "research-recordings"
@@ -84,4 +84,6 @@ class Settings(BaseSettings):
     PORT: int = 8000
 
 
-settings = Settings()
+
+server_settings = Settings()
+settings = Scoped("settings", server_settings)

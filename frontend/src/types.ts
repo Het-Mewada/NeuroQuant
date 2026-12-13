@@ -126,6 +126,7 @@ export interface LedgerTx {
 }
 
 export interface OptionContract {
+  quoted_at?: string | null;
   symbol: string;
   underlying?: string;
   strike: number;

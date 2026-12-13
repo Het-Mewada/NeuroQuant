@@ -883,23 +883,13 @@ async def get_runtime_settings():
 async def update_runtime_settings(req: SettingsUpdate, db: AsyncSession = Depends(get_db)):
     if req.lot_size_nifty is not None or req.lot_size_banknifty is not None:
         raise HTTPException(422, "The instrument master supplies lot sizes for each expiry")
-    if req.data_provider is not None:
-        if req.data_provider not in ("mock", "upstox"):
-            raise HTTPException(422, "Unsupported data provider")
-        if req.data_provider == "upstox" and not settings.UPSTOX_ACCESS_TOKEN:
-            raise HTTPException(422, "Set UPSTOX_ACCESS_TOKEN on the server first")
-        if settings.DATA_PROVIDER != req.data_provider:
-            live_feed.clear_quotes()
-        settings.DATA_PROVIDER = req.data_provider
-        await _persist_config(db, "DATA_PROVIDER", req.data_provider)
+    if req.telegram_enabled or (req.data_provider is not None and req.data_provider != settings.DATA_PROVIDER):
+        raise HTTPException(403, "Provider and notification destinations are managed by the server")
     if req.slippage_bps is not None and 0.0 <= req.slippage_bps <= 100.0:
         settings.SLIPPAGE_BPS = req.slippage_bps
         await _persist_config(db, "SLIPPAGE_BPS", req.slippage_bps)
     if req.brokerage_per_order is not None and 0.0 <= req.brokerage_per_order <= 200.0:
         settings.BROKERAGE_PER_ORDER = req.brokerage_per_order
         await _persist_config(db, "BROKERAGE_PER_ORDER", req.brokerage_per_order)
-    if req.telegram_enabled is not None:
-        settings.TELEGRAM_ENABLED = req.telegram_enabled
-        await _persist_config(db, "TELEGRAM_ENABLED", req.telegram_enabled)
     await db.commit()
     return {"status": "UPDATED"}

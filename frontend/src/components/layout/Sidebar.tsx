@@ -54,14 +54,14 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <aside
-      className={`hidden md:flex flex-col justify-between shrink-0 min-h-screen bg-light-surface dark:bg-dark-surface border-r border-light-border dark:border-dark-border transition-all duration-state-change ease-state-change ${
+      className={`hidden md:flex flex-col justify-between shrink-0 min-h-0 bg-light-surface dark:bg-dark-surface border-r border-light-border dark:border-dark-border transition-all duration-state-change ease-state-change ${
         collapsed ? 'w-[64px]' : 'w-[240px]'
       }`}
     >
-      <div className="flex flex-col">
+      <div className="min-h-0 flex flex-col">
         {/* Brand & Collapse Toggle */}
         <div
-          className={`h-12 flex items-center border-b border-light-border dark:border-dark-border ${
+          className={`h-12 shrink-0 flex items-center border-b border-light-border dark:border-dark-border ${
             collapsed ? 'justify-center px-2' : 'justify-between px-gutter-md'
           }`}
         >
@@ -114,7 +114,7 @@ export function Sidebar({
         {/* Navigation Groups */}
         <nav
           aria-label="Primary Navigation"
-          className={`p-gutter-sm flex flex-col ${collapsed ? 'gap-1' : 'gap-gutter-md'}`}
+          className={`overflow-y-auto p-gutter-sm flex flex-col ${collapsed ? 'gap-1' : 'gap-gutter-md'}`}
         >
           {GROUPS.map((group, groupIdx) => {
             const items = NAV_ITEMS.filter((item) => item.group === group);
@@ -168,7 +168,7 @@ export function Sidebar({
       </div>
 
       {/* Sidebar Bottom System Health & Profile */}
-      <div className="p-gutter-sm border-t border-light-border dark:border-dark-border flex flex-col gap-gutter-sm">
+      <div className="shrink-0 p-gutter-sm border-t border-light-border dark:border-dark-border flex flex-col gap-gutter-sm">
         {collapsed ? (
           <div
             title={`Telemetry: ${wsConnected ? 'WS Live' : 'Polling'} · Market: ${marketState || 'Connecting'}`}

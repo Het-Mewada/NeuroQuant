@@ -56,7 +56,7 @@ export function TopBar({
   const isMarketOpen = marketState.toUpperCase().includes('OPEN');
 
   return (
-    <header className="sticky top-0 z-20 h-12 px-gutter-md lg:px-gutter-lg bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-md">
+    <header className="relative shrink-0 z-20 h-12 px-gutter-md lg:px-gutter-lg bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-md">
       {/* Left: Breadcrumb & Mobile Brand */}
       <div className="flex items-center gap-gutter-sm min-w-0">
         <svg
@@ -168,9 +168,6 @@ export function TopBar({
         >
           <Search className="w-3.5 h-3.5" />
           <span className="hidden xl:inline font-body text-body-sm">Search</span>
-          <kbd className="font-mono text-mono-sm px-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
-            ⌘K
-          </kbd>
         </button>
 
         <button

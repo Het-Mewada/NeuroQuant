@@ -117,7 +117,8 @@ export function TradingCandlestickChart({
     setPriceRange(null);
     setHoverPos(null);
     setDragMeasure(null);
-  }, [selectedInstrument, interval]);
+    setPanDrag(null);
+  }, [selectedInstrument, interval, isFullscreen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -290,9 +291,8 @@ export function TradingCandlestickChart({
     const area = chartArea.current;
     if (!isFullscreen || !area || !chart) return;
 
-    const onAxisWheel = (event: WheelEvent) => {
+    const onWheel = (event: WheelEvent) => {
       const axis = (event.target as Element).closest('[data-chart-axis]');
-      if (!axis && !event.ctrlKey) return;
       const delta = event.deltaY || event.deltaX;
       if (!delta) return;
       event.preventDefault();
@@ -308,7 +308,12 @@ export function TradingCandlestickChart({
         });
         return;
       }
-      if (!axis) return;
+      if (!axis) {
+        const bounds = area.getBoundingClientRect();
+        const anchor = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+        zoomBy(delta < 0 ? 0.8 : 1.25, anchor);
+        return;
+      }
       const bounds = axis.getBoundingClientRect();
       if (axis.getAttribute('data-chart-axis') === 'time') {
         const anchor = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
@@ -325,8 +330,8 @@ export function TradingCandlestickChart({
         return { min: price - nextSpan * (1 - anchor), max: price + nextSpan * anchor };
       });
     };
-    area.addEventListener('wheel', onAxisWheel, { passive: false });
-    return () => area.removeEventListener('wheel', onAxisWheel);
+    area.addEventListener('wheel', onWheel, { passive: false });
+    return () => area.removeEventListener('wheel', onWheel);
   }, [isFullscreen, chart, zoomBy]);
 
   const panBy = (direction: -1 | 1) => {
@@ -521,19 +526,12 @@ export function TradingCandlestickChart({
       <div
         ref={chartArea}
         className={`relative w-full select-none bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border rounded p-3 flex flex-col justify-between ${
-          panDrag?.active ? 'cursor-grabbing' : ctrlHeld ? 'cursor-grab' : 'cursor-crosshair'
-        } ${isFullscreen ? 'flex-1 min-h-0' : 'flex-1 min-h-[360px]'}`}
-        onWheel={(e) => {
-          if (isFullscreen && (e.target as Element).closest('[data-chart-axis]')) return;
-          if (totalBars < 12) return;
-          e.preventDefault();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-          zoomBy(e.deltaY < 0 ? 0.8 : 1.25, relX);
-        }}
+          panDrag?.active ? 'cursor-grabbing' : isFullscreen && ctrlHeld ? 'cursor-grab' : 'cursor-crosshair'
+        } ${isFullscreen ? 'flex-1 min-h-0' : 'flex-1 min-h-[360px] lg:min-h-0'}`}
         onMouseDown={(e) => {
           if (visibleCandles.length === 0) return;
           if (e.ctrlKey) {
+            if (!isFullscreen) return;
             e.preventDefault();
             const svgHeight = plotSvg.current?.getBoundingClientRect().height ?? 0;
             setHoverPos(null);
@@ -992,8 +990,8 @@ export function TradingCandlestickChart({
             </div>
           ) : (
             <span className="font-mono text-[11px] text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
-              {visibleCandles.length}/{totalBars} bars · Drag: Measure · Ctrl+Drag: {isFullscreen ? 'Pan chart' : 'Pan time'}
-              {isFullscreen && ' · Ctrl+Scroll: Pan price'}
+              {visibleCandles.length}/{totalBars} bars · Drag: Measure
+              {isFullscreen && ' · Ctrl+Drag: Pan chart · Ctrl+Scroll: Pan price'}
             </span>
           )}
 
@@ -1016,7 +1014,7 @@ export function TradingCandlestickChart({
         </div>
 
         <div className="inline-flex items-center gap-2 ml-auto">
-          <div className="inline-flex items-center h-7 rounded border border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary divide-x divide-light-border dark:divide-dark-border overflow-hidden">
+          {isFullscreen && <div className="inline-flex items-center h-7 rounded border border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary divide-x divide-light-border dark:divide-dark-border overflow-hidden">
             {viewRange && (
               <>
                 <button
@@ -1064,7 +1062,7 @@ export function TradingCandlestickChart({
                 <span>Fit Today</span>
               </button>
             )}
-          </div>
+          </div>}
 
           <button
             type="button"

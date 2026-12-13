@@ -1,3 +1,4 @@
+from app.core.workspace import Scoped
 import math
 from typing import List
 
@@ -58,4 +59,5 @@ class ProbabilityCalibrator:
         return round(sum(squared_errors) / len(squared_errors), 4)
 
 
-calibrator = ProbabilityCalibrator()
+
+calibrator = Scoped("calibrator", ProbabilityCalibrator())

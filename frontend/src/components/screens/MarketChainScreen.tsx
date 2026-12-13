@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Info } from 'lucide-react';
+import { StrikeTicket, type PricePoint } from './StrikeTicket';
 import type { OptionContract } from '../../types';
 import { formatINR } from '../../utils/format';
 
@@ -23,6 +24,8 @@ export function MarketChainScreen({
 }: MarketChainScreenProps) {
   const [underlying, setUnderlying] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
   const [chain, setChain] = useState<OptionContract[]>([]);
+  const history = useRef(new Map<string, PricePoint[]>());
+  const [selected, setSelected] = useState<OptionContract | null>(null);
   const [spot, setSpot] = useState<number>(initialSpotNifty);
   const [vix, setVix] = useState<number>(initialVix);
   const [expiryLabel, setExpiryLabel] = useState<string>('—');
@@ -40,7 +43,16 @@ export function MarketChainScreen({
         if (!res.ok) throw new Error('Quote unavailable');
         const data = await res.json();
         if (controller.signal.aborted) return;
-        setChain(data.chain ?? []);
+        const contracts: OptionContract[] = data.chain ?? [];
+        for (const contract of contracts) {
+          const time = Date.parse(contract.quoted_at ?? '');
+          if (!Number.isFinite(time) || !Number.isFinite(contract.ltp) || contract.ltp <= 0) continue;
+          const points = history.current.get(contract.symbol) ?? [];
+          if (!points.length || time > points[points.length - 1].time) {
+            history.current.set(contract.symbol, [...points.slice(-479), { time, price: contract.ltp }]);
+          }
+        }
+        setChain(contracts);
         setSpot(data.spot ?? 0);
         setVix(data.vix ?? 0);
         setExpiryLabel(data.expiry ?? '—');
@@ -115,6 +127,15 @@ export function MarketChainScreen({
 
   return (
     <div className="flex flex-col gap-gutter-md">
+      {selected && (
+        <StrikeTicket
+          key={selected.symbol}
+          contract={chain.find((contract) => contract.symbol === selected.symbol) ?? selected}
+          underlying={selected.underlying ?? underlying}
+          points={history.current.get(selected.symbol) ?? []}
+          onClose={() => setSelected(null)}
+        />
+      )}
       {/* Index, Expiry & Data Provenance Header */}
       <section
         aria-label="Options Chain Controls"
@@ -243,24 +264,24 @@ export function MarketChainScreen({
 
       {/* Contextual Greek Explanation Bar */}
       {showGreekGuide && (
-        <div className="bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border rounded-lg p-gutter-md grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md font-body text-body-sm">
+        <div role="region" aria-label="Greek Guide" tabIndex={0} className="flex min-w-0 flex-nowrap items-center gap-gutter-lg overflow-x-auto whitespace-nowrap bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border rounded-lg p-gutter-md font-body text-body-sm">
           <div>
             <strong className="font-mono text-light-on-surface dark:text-dark-on-surface">
               Delta (Δ):
             </strong>{' '}
-            Option price sensitivity per 1 pt move in spot.
+            Price change per 1 pt spot move.
           </div>
           <div>
             <strong className="font-mono text-light-on-surface dark:text-dark-on-surface">
               Theta (Θ):
             </strong>{' '}
-            Daily time-decay in ₹ per contract.
+            Daily time decay.
           </div>
           <div>
             <strong className="font-mono text-light-on-surface dark:text-dark-on-surface">
               Gamma (Γ):
             </strong>{' '}
-            Rate of change of Delta near ATM strikes.
+            Delta change per 1 pt spot move.
           </div>
           <div>
             <strong className="font-mono text-light-on-surface dark:text-dark-on-surface">
@@ -274,11 +295,11 @@ export function MarketChainScreen({
       {/* Full-Width Options Chain Table */}
       <section
         aria-label={`${underlying} Options Chain`}
-        className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg overflow-hidden"
+        className="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg overflow-clip"
       >
-        <div className="overflow-x-auto">
+        <div className="options-chain-scroll">
           <table className="w-full text-right border-collapse font-mono text-mono-sm tabular-nums">
-            <thead>
+            <thead className="options-chain-header">
               <tr className="border-b border-light-border dark:border-dark-border bg-light-surface-secondary dark:bg-dark-surface-secondary">
                 <th
                   colSpan={6}
@@ -350,7 +371,7 @@ export function MarketChainScreen({
                     <td
                       className={`${cellPad} ${ceBg} text-light-on-surface dark:text-dark-on-surface font-medium border-r border-light-border dark:border-dark-border`}
                     >
-                      {row.ce ? formatINR(row.ce.ltp) : '—'}
+                      {row.ce ? <button type="button" className="underline underline-offset-4" aria-label={`Open call chart and ticket for ${row.strike}`} onClick={() => setSelected(row.ce ?? null)}>{formatINR(row.ce.ltp)}</button> : '—'}
                     </td>
 
                     <td
@@ -365,7 +386,7 @@ export function MarketChainScreen({
                     </td>
 
                     <td className={`${cellPad} ${peBg} text-light-on-surface dark:text-dark-on-surface font-medium`}>
-                      {row.pe ? formatINR(row.pe.ltp) : '—'}
+                      {row.pe ? <button type="button" className="underline underline-offset-4" aria-label={`Open put chart and ticket for ${row.strike}`} onClick={() => setSelected(row.pe ?? null)}>{formatINR(row.pe.ltp)}</button> : '—'}
                     </td>
                     <td className={`${cellPad} ${peBg} text-light-loss dark:text-dark-loss`}>
                       {row.pe?.iv ? row.pe.theta.toFixed(2) : '—'}

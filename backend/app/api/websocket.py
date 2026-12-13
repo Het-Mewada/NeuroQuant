@@ -1,5 +1,6 @@
 import asyncio
 import json
+from app.core.workspace import current
 from typing import List
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -31,6 +32,8 @@ class TelemetryHub:
 
         disconnected = []
         for connection in self.active_connections.copy():
+            if event_type != "TickReceived" and (current.get() is None or connection.state.workspace_id != current.get().id):
+                continue
             try:
                 await asyncio.wait_for(connection.send_text(payload), timeout=1)
             except Exception:

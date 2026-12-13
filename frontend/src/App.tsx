@@ -59,7 +59,6 @@ export default function App() {
   const [ledger, setLedger] = useState<LedgerTx[]>([]);
   const [chainVix, setChainVix] = useState<number>(0);
   const [vixChangePct, setVixChangePct] = useState<number>(0);
-  const [clock, setClock] = useState(Date.now);
   const fetching = useRef(false);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [lastTickEvent, setLastTickEvent] = useState<LiveTickEvent | null>(null);
@@ -184,7 +183,7 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-    const interval = window.setInterval(() => { setClock(Date.now()); void fetchData(); }, 3500);
+    const interval = window.setInterval(() => { void fetchData(); }, 3500);
     return () => window.clearInterval(interval);
   }, [fetchData]);
 
@@ -259,7 +258,7 @@ export default function App() {
   }, [fetchData]);
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row">
+    <div className="h-dvh overflow-hidden flex flex-col md:flex-row">
       <Sidebar
         activeScreen={activeScreen}
         onSelectScreen={setActiveScreen}
@@ -269,7 +268,7 @@ export default function App() {
         marketState={summary?.market_state ?? 'Connecting'}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden pb-24 md:pb-0">
+      <div className="flex-1 flex flex-col min-h-0 min-w-0">
         <TopBar
           activeScreen={activeScreen}
           niftySpot={liveTick.nse}
@@ -285,21 +284,8 @@ export default function App() {
           onChangeTheme={handleChangeTheme}
         />
 
-        <div className="px-gutter-md text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary" role="status">
-          {summary?.quote_source ?? 'Market feed'} · {['NIFTY', 'BANKNIFTY'].map(index => {
-            const stamp = summary?.quote_times?.[index];
-            if (!stamp) return index + ' awaiting quote';
-            const date = new Date(stamp);
-            const age = (clock - date.getTime()) / 1000;
-            return index + ' ' + date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric',
-              month: 'short', hour: '2-digit', minute: '2-digit' }) + ' IST' +
-              (age > (summary?.quote_max_age ?? 90) ? ' (stale)' : '');
-          }).join(' · ')}
-
-        </div>
-
         {/* Mobile Live Ticker Strip */}
-        <div className="lg:hidden px-gutter-md py-gutter-sm bg-light-surface-secondary dark:bg-dark-surface-secondary border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-md overflow-x-auto">
+        <div className="lg:hidden shrink-0 px-gutter-md py-gutter-sm bg-light-surface-secondary dark:bg-dark-surface-secondary border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-md overflow-x-auto">
           <div className="flex items-center gap-gutter-sm shrink-0">
             <span className="font-label text-label-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
               NIFTY
@@ -321,95 +307,97 @@ export default function App() {
           </span>
         </div>
 
-        <main className="flex-1 p-gutter-md lg:p-gutter-lg max-w-[1600px] w-full min-w-0 mx-auto flex flex-col gap-gutter-lg">
-          {activeScreen === 'overview' && (
-            <OverviewScreen
-              summary={summary}
-              positions={positions}
-              closedPositions={closedPositions}
-              decisions={decisions}
-              equityHistory={equityHistory}
-              vix={chainVix}
-              vixChangePct={vixChangePct}
-              wsConnected={wsConnected}
-              onNavigate={setActiveScreen}
-            />
-          )}
+        <main key={activeScreen} tabIndex={0} className="flex-1 min-h-0 overflow-y-auto">
+          <div className="p-gutter-md lg:p-gutter-lg max-w-[1600px] w-full min-w-0 mx-auto flex flex-col gap-gutter-lg">
+            {activeScreen === 'overview' && (
+              <OverviewScreen
+                summary={summary}
+                positions={positions}
+                closedPositions={closedPositions}
+                decisions={decisions}
+                equityHistory={equityHistory}
+                vix={chainVix}
+                vixChangePct={vixChangePct}
+                wsConnected={wsConnected}
+                onNavigate={setActiveScreen}
+              />
+            )}
 
-          {activeScreen === 'terminal' && (
-            <TerminalScreen
-              engineStatus={engineStatus}
-              positions={positions}
-              orders={orders}
-              decisions={decisions}
-              vix={chainVix}
-              niftySpot={liveTick.nse}
-              bankNiftySpot={liveTick.bnf}
-              marketState={summary?.market_state ?? 'Connecting'}
-              lastTickEvent={lastTickEvent}
-              onRefreshEngine={fetchData}
-              onNavigate={setActiveScreen}
-              onNotify={showToast}
-            />
-          )}
+            {activeScreen === 'terminal' && (
+              <TerminalScreen
+                engineStatus={engineStatus}
+                positions={positions}
+                orders={orders}
+                decisions={decisions}
+                vix={chainVix}
+                niftySpot={liveTick.nse}
+                bankNiftySpot={liveTick.bnf}
+                marketState={summary?.market_state ?? 'Connecting'}
+                lastTickEvent={lastTickEvent}
+                onRefreshEngine={fetchData}
+                onNavigate={setActiveScreen}
+                onNotify={showToast}
+              />
+            )}
 
-          {activeScreen === 'execution-book' && (
-            <ExecutionBookScreen
-              positions={positions}
-              closedPositions={closedPositions}
-              orders={orders}
-              marketState={summary?.market_state ?? 'Connecting'}
-              vix={chainVix}
-              onRefresh={fetchData}
-              onNotify={showToast}
-            />
-          )}
+            {activeScreen === 'execution-book' && (
+              <ExecutionBookScreen
+                positions={positions}
+                closedPositions={closedPositions}
+                orders={orders}
+                marketState={summary?.market_state ?? 'Connecting'}
+                vix={chainVix}
+                onRefresh={fetchData}
+                onNotify={showToast}
+              />
+            )}
 
-          {activeScreen === 'decision-intelligence' && (
-            <DecisionIntelligenceScreen
-              decisions={decisions}
-              calibrationPrior={engineStatus?.calibration_prior ?? 0.5}
-            />
-          )}
+            {activeScreen === 'decision-intelligence' && (
+              <DecisionIntelligenceScreen
+                decisions={decisions}
+                calibrationPrior={engineStatus?.calibration_prior ?? 0.5}
+              />
+            )}
 
-          {activeScreen === 'market-chain' && (
-            <MarketChainScreen
-              initialSpotNifty={liveTick.nse}
-              initialSpotBnf={liveTick.bnf}
-              initialVix={chainVix}
-            />
-          )}
+            {activeScreen === 'market-chain' && (
+              <MarketChainScreen
+                initialSpotNifty={liveTick.nse}
+                initialSpotBnf={liveTick.bnf}
+                initialVix={chainVix}
+              />
+            )}
 
-          {activeScreen === 'memory-learning' && (
-            <MemoryLearningScreen closedPositions={closedPositions} />
-          )}
+            {activeScreen === 'memory-learning' && (
+              <MemoryLearningScreen closedPositions={closedPositions} />
+            )}
 
-          {activeScreen === 'risk-management' && (
-            <RiskManagementScreen positions={positions} onNotify={showToast} />
-          )}
+            {activeScreen === 'risk-management' && (
+              <RiskManagementScreen positions={positions} onNotify={showToast} />
+            )}
 
-          {activeScreen === 'performance-analytics' && (
-            <PerformanceAnalyticsScreen />
-          )}
+            {activeScreen === 'performance-analytics' && (
+              <PerformanceAnalyticsScreen />
+            )}
 
-          {activeScreen === 'capital-ledger' && (
-            <CapitalLedgerScreen
-              summary={summary}
-              ledger={ledger}
-              onRefresh={fetchData}
-              onNotify={showToast}
-            />
-          )}
+            {activeScreen === 'capital-ledger' && (
+              <CapitalLedgerScreen
+                summary={summary}
+                ledger={ledger}
+                onRefresh={fetchData}
+                onNotify={showToast}
+              />
+            )}
 
-          {activeScreen === 'settings' && (
-            <SettingsScreen
-              theme={theme}
-              onChangeTheme={handleChangeTheme}
-              wsConnected={wsConnected}
-              marketState={summary?.market_state ?? 'Connecting'}
-              onNotify={showToast}
-            />
-          )}
+            {activeScreen === 'settings' && (
+              <SettingsScreen
+                theme={theme}
+                onChangeTheme={handleChangeTheme}
+                wsConnected={wsConnected}
+                marketState={summary?.market_state ?? 'Connecting'}
+                onNotify={showToast}
+              />
+            )}
+          </div>
         </main>
       </div>
 

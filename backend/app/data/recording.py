@@ -11,18 +11,17 @@ from app.core.config import settings
 from app.data.live_feed import IST
 
 log = logging.getLogger(__name__)
-_watch_day = None
-_watched = set()
+_watch_by_folder = {}
 
 
 def watched_contracts(now):
     """Keep priceable signals covered through their possible matched control's exit."""
-    global _watch_day
     key = (settings.RESEARCH_RECORDING_DIR, now.date())
     if not key[0] or now.time() > settings.TIME_MARKET_CLOSE:
         return set()
-    if key != _watch_day:
-        _watched.clear()
+    day, watched = _watch_by_folder.get(key[0], (None, None))
+    if day != now.date():
+        watched = set()
         path = Path(key[0]) / f"{now.date()}.jsonl"
         if path.exists():
             with path.open(encoding="utf-8") as stream:
@@ -30,11 +29,11 @@ def watched_contracts(now):
                     try:
                         row = json.loads(line)
                         if row.get("contract"):
-                            _watched.add((row["tick"]["instrument"], row["contract"]["symbol"]))
+                            watched.add((row["tick"]["instrument"], row["contract"]["symbol"]))
                     except (ValueError, KeyError):
                         log.warning("Skipped malformed research row while restoring quote coverage")
-        _watch_day = key
-    return _watched
+        _watch_by_folder[key[0]] = (now.date(), watched)
+    return watched
 POLICY_FIELDS = (
     "INITIAL_VIRTUAL_CAPITAL", "SLIPPAGE_BPS", "BROKERAGE_PER_ORDER",
     "STT_OPTIONS_SELL_PCT", "EXCHANGE_TURNOVER_PCT", "GST_PCT", "SEBI_CHARGES_PER_CRORE",

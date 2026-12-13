@@ -1,3 +1,4 @@
+from app.core.workspace import Scoped
 import math
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel
@@ -76,4 +77,5 @@ class VectorMemoryStore:
         return round(wins / len(matches), 2)
 
 
-vector_store = VectorMemoryStore()
+
+vector_store = Scoped("memory", VectorMemoryStore())

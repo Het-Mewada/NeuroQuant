@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -13,4 +21,72 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.strike-dialog {
+  width: min(calc(100% - 2rem), 60rem);
+  max-width: none;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 0.875rem;
+}
+
+.strike-dialog::backdrop {
+  background: rgb(0 0 0 / 68%);
+  backdrop-filter: blur(3px);
+}
+
+.strike-dialog-body {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(0.875rem, 3vw, 1.5rem);
+}
+
+.strike-dialog-panel {
+  min-width: 0;
+  margin: 0;
+  padding: clamp(0.75rem, 2vw, 1rem);
+}
+
+.strike-dialog-quotes,
+.strike-dialog-fields {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.strike-dialog-quotes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.strike-dialog-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.strike-dialog-lots {
+  grid-column: 1 / -1;
+}
+
+.strike-dialog-fields input {
+  min-width: 0;
+  border-radius: 0.375rem;
+}
+
+.options-chain-header {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+}
+
+@media (width < 1280px) {
+  .options-chain-scroll {
+    max-height: 68dvh;
+    overflow: auto;
+  }
+}
+
+@media (min-width: 768px) {
+  .strike-dialog-body {
+    grid-template-columns: minmax(0, 1fr) minmax(17rem, 20rem);
+  }
 }

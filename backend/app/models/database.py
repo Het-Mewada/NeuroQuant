@@ -1,3 +1,4 @@
+from app.core.workspace import Scoped
 from app.core.clock import utc_now
 from datetime import datetime
 from sqlalchemy import (
@@ -197,8 +198,17 @@ class RuntimeConfigDB(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
-engine = create_async_engine(settings.DATABASE_URL, echo=settings.DEBUG)
-AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+from sqlalchemy.engine import make_url
+
+db_url = make_url(settings.DATABASE_URL)
+if db_url.drivername in ("postgres", "postgresql"):
+    db_url = db_url.set(drivername="postgresql+asyncpg")
+if db_url.drivername == "postgresql+asyncpg" and "sslmode" in db_url.query:
+    mode = db_url.query["sslmode"]
+    db_url = db_url.difference_update_query(["sslmode"]).update_query_dict({"ssl": mode})
+engine = create_async_engine(db_url, echo=settings.DEBUG, pool_pre_ping=True)
+CatalogSession = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+AsyncSessionLocal = Scoped("sessions", CatalogSession)
 
 
 async def init_db():

@@ -116,7 +116,7 @@ export function ExecutionBookScreen({
       const res = await fetch(`${BACKEND_HTTP}/api/v1/positions/${positionId}/exit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account_id: 'default_user' }),
+        body: JSON.stringify({}),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

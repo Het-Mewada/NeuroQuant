@@ -18,7 +18,7 @@ export function MobileNav({ activeScreen, onSelectScreen, onOpenCommandPalette }
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border grid grid-cols-5 items-center"
+      className="md:hidden shrink-0 z-30 h-14 bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border grid grid-cols-5 items-center"
     >
       {items.map(({ id, label, Icon }) => {
         const active = activeScreen === id;

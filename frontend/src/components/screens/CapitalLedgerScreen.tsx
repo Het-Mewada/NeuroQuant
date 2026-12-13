@@ -82,7 +82,7 @@ export function CapitalLedgerScreen({
       const res = await fetch(`${BACKEND_HTTP}/api/v1/capital/${modalMode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: amt, idempotency_key: requestKey.current, account_id: 'default_user' }),
+        body: JSON.stringify({ amount: amt, idempotency_key: requestKey.current }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

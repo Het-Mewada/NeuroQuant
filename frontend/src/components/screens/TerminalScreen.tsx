@@ -345,8 +345,8 @@ export function TerminalScreen({
       </section>
 
       {/* Primary Cockpit: Equal-Height 8-Col Chart + 4-Col AI Intelligence Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
-        <div className="lg:col-span-8 min-w-0 flex flex-col">
+      <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-1 lg:h-[clamp(24.5rem,calc(100dvh-9.5rem),38.5rem)] gap-gutter-md items-stretch">
+        <div className="lg:col-span-8 min-h-0 min-w-0 flex flex-col">
           <TradingCandlestickChart
             selectedInstrument={selectedInstrument}
             onChangeInstrument={setSelectedInstrument}
@@ -368,7 +368,7 @@ export function TerminalScreen({
         {/* Right 4 Columns: Adjacent AI Intelligence Panel */}
         <aside
           aria-label="AI Quantitative Intelligence"
-          className="lg:col-span-4 min-w-0 h-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:p-gutter-lg flex flex-col gap-gutter-md"
+          className="lg:col-span-4 min-w-0 min-h-0 lg:overflow-y-auto bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded-lg p-gutter-md lg:px-gutter-lg flex flex-col gap-gutter-md lg:gap-gutter-sm"
         >
           <header className="flex items-center justify-between pb-gutter-sm border-b border-light-border dark:border-dark-border">
             <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
@@ -400,7 +400,7 @@ export function TerminalScreen({
 
           {/* Quantitative Metrics List */}
           <dl className="divide-y divide-light-border dark:divide-dark-border">
-            <div className="py-2.5 flex items-center justify-between gap-gutter-sm">
+            <div className="py-2.5 lg:py-1.5 flex items-center justify-between gap-gutter-sm">
               <dt className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Raw Confidence
               </dt>
@@ -408,7 +408,7 @@ export function TerminalScreen({
                 {(latestDecision?.raw_confidence ?? 0).toFixed(2)}
               </dd>
             </div>
-            <div className="py-2.5 flex items-center justify-between gap-gutter-sm">
+            <div className="py-2.5 lg:py-1.5 flex items-center justify-between gap-gutter-sm">
               <dt className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Expected Value (R)
               </dt>
@@ -421,7 +421,7 @@ export function TerminalScreen({
                 R
               </dd>
             </div>
-            <div className="py-2.5 flex items-center justify-between gap-gutter-sm">
+            <div className="py-2.5 lg:py-1.5 flex items-center justify-between gap-gutter-sm">
               <dt className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Volatility Regime
               </dt>
@@ -429,7 +429,7 @@ export function TerminalScreen({
                 {latestDecision?.regime || 'Awaiting'} (VIX {vix > 0 ? vix.toFixed(2) : '—'})
               </dd>
             </div>
-            <div className="py-2.5 flex items-center justify-between gap-gutter-sm">
+            <div className="py-2.5 lg:py-1.5 flex items-center justify-between gap-gutter-sm">
               <dt className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Active Positions
               </dt>
@@ -437,7 +437,7 @@ export function TerminalScreen({
                 {positions.length} Open
               </dd>
             </div>
-            <div className="py-2.5 flex items-center justify-between gap-gutter-sm">
+            <div className="py-2.5 lg:py-1.5 flex items-center justify-between gap-gutter-sm">
               <dt className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Risk Gate Evaluation
               </dt>

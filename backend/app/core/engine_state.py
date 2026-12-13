@@ -1,4 +1,4 @@
-import asyncio
+from app.core.workspace import Scoped
 import json
 from app.models.database import RuntimeConfigDB
 from dataclasses import dataclass
@@ -17,10 +17,9 @@ class EngineRuntimeState:
     ticks_processed: int = 0
 
 
-engine_state = EngineRuntimeState()
 
-# A single operator and engine share one serial write path in this service.
-write_lock = asyncio.Lock()
+engine_state = Scoped("state", EngineRuntimeState())
+
 CONTROL_KEY = "engine_controls"
 
 

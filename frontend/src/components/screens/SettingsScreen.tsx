@@ -23,7 +23,6 @@ export function SettingsScreen({
   const [dataProvider, setDataProvider] = useState('mock');
   const [slippageBps, setSlippageBps] = useState('8');
   const [brokerage, setBrokerage] = useState('20');
-  const [telegramEnabled, setTelegramEnabled] = useState(true);
 
   const [maxDailyLoss, setMaxDailyLoss] = useState('4');
   const [maxTradeRisk, setMaxTradeRisk] = useState('2');
@@ -49,7 +48,6 @@ export function SettingsScreen({
         setDataProvider(s.data_provider);
         setSlippageBps(String(s.slippage_bps));
         setBrokerage(String(s.brokerage_per_order));
-        setTelegramEnabled(s.telegram_enabled);
       }
       if (riskRes.ok) {
         const r: RiskOverview = await riskRes.json();
@@ -78,10 +76,8 @@ export function SettingsScreen({
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            data_provider: dataProvider,
             slippage_bps: Number(slippageBps),
             brokerage_per_order: Number(brokerage),
-            telegram_enabled: telegramEnabled,
           }),
         }),
         fetch(`${BACKEND_HTTP}/api/v1/risk`, {
@@ -234,17 +230,6 @@ export function SettingsScreen({
             <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-1">
               Notifications &amp; Feeds
             </h3>
-            <label className="flex items-center justify-between py-1.5 cursor-pointer">
-              <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-                Telegram Bot Trade Alerts ({settingsData?.telegram_configured ? 'Configured' : 'Not Configured'})
-              </span>
-              <input
-                type="checkbox"
-                checked={telegramEnabled}
-                onChange={(e) => setTelegramEnabled(e.target.checked)}
-                className="rounded border-light-border dark:border-dark-border text-light-primary dark:text-dark-primary focus:ring-0"
-              />
-            </label>
             <div className="py-1.5 flex items-center justify-between font-mono text-mono-sm">
               <span className="font-body text-body-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary">
                 Upstox access token
@@ -277,7 +262,7 @@ export function SettingsScreen({
                 <select
                   id="cfg-provider"
                   value={dataProvider}
-                  onChange={(e) => setDataProvider(e.target.value)}
+                  disabled title="Managed by the server"
                   className="rounded bg-light-surface-secondary dark:bg-dark-surface-secondary border border-light-border dark:border-dark-border font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface px-2.5 py-1.5"
                 >
                   <option value="mock">Yahoo indices / NSE options</option>

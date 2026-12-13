@@ -15,7 +15,14 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.14.7
+      - key: RESEARCH_RECORDING_DIR
+        value: /var/data/research-recordings
       - key: DATABASE_URL
-        value: sqlite+aiosqlite:////var/data/neuroquant.db
-      - key: OPERATOR_PASSWORD
-        sync: false
+        fromDatabase:
+          name: neuroquant-accounts
+          property: connectionString
+
+databases:
+  - name: neuroquant-accounts
+    region: singapore
+    plan: basic-256mb

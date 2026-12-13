@@ -52,18 +52,6 @@ def test_exchange_open_does_not_override_square_off(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_workspace_requires_operator_and_issues_same_origin_cookie(monkeypatch):
-    monkeypatch.setattr(settings, "OPERATOR_PASSWORD", "test-fixture-password")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://desk.test") as client:
-        assert (await client.get("/api/v1/settings")).status_code == 401
-        login = await client.post("/auth/session", json={"password": "test-fixture-password"})
-        assert login.status_code == 200 and "HttpOnly" in login.headers["set-cookie"]
-        assert (await client.get("/api/v1/settings")).status_code == 200
-        assert (await client.delete("/auth/session")).status_code == 200
-        assert (await client.get("/api/v1/settings")).status_code == 401
-
-
-@pytest.mark.asyncio
 async def test_replay_uses_historical_clock_and_rejects_future_quotes():
     event = {"instrument": "NIFTY", "timestamp": "2026-12-11T10:30:00+05:30", "ltp": 25000, "vix": 14, "options": []}
     result = await replay([json.dumps(event), json.dumps({**event, "timestamp": "2026-12-11T10:31:00+05:30"})])

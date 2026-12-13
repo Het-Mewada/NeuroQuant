@@ -5,6 +5,7 @@ from app.models.domain import Order, OrderSide, OrderType, PositionStatus
 from app.execution.ledger import DoubleEntryLedger
 from app.execution.paper_engine import PaperExecutionEngine
 from app.execution.position_manager import PositionManager
+from app.risk.engine import RiskEngineGate
 
 
 @pytest.mark.asyncio
@@ -128,6 +129,7 @@ async def test_drawdown_excludes_cash_flows_and_breaker_survives_db_read(isolate
     assert reason == "Daily loss limit reached"
     assert reason in (await isolated_session.get(RuntimeConfigDB, CONTROL_KEY)).value
 
+
 @pytest.mark.asyncio
 async def test_shadow_ignores_last_price_spike_and_accounts_for_book_costs(isolated_session):
     import json
@@ -155,3 +157,105 @@ async def test_shadow_ignores_last_price_spike_and_accounts_for_book_costs(isola
     fill = calculate_slippage(105, qty, 105, 107, "SELL", 130)
     assert result.shadow_exit_price == fill
     assert result.hypothetical_pnl == round(fill - 100 - (fee + order_charges(fill, qty, "SELL")["total_friction"]) / qty, 2)
+
+
+@pytest.mark.asyncio
+async def test_risk_gate_blocks_conflicting_ce_pe_and_low_conf_dual_index(isolated_session, monkeypatch):
+    from app.core.state_machine import market_lifecycle
+    monkeypatch.setattr(market_lifecycle, "can_open_new_position", lambda *a, **kw: (True, "Active trading window"))
+
+    ledger = DoubleEntryLedger(isolated_session)
+    exec_engine = PaperExecutionEngine(isolated_session)
+    risk_gate = RiskEngineGate(isolated_session)
+
+    await ledger.get_or_create_account("test_user")
+
+    # Open BANKNIFTY PE position
+    pe_order = Order(
+        instrument="BANKNIFTY_63500_PE",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        price=200.0,
+        quantity=15,
+    )
+    await exec_engine.execute_entry_order(
+        order=pe_order,
+        bid=199.0,
+        ask=201.0,
+        stop_loss=150.0,
+        take_profit=300.0,
+        underlying="BANKNIFTY",
+        account_id="test_user",
+    )
+
+    # 1. Opposite CE on same underlying (BANKNIFTY) must be blocked
+    ce_same_underlying = Order(
+        instrument="BANKNIFTY_63500_CE",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        price=200.0,
+        quantity=15,
+    )
+    approved, reason = await risk_gate.evaluate_order_proposal(
+        order=ce_same_underlying,
+        stop_loss=150.0,
+        target=300.0,
+        account_id="test_user",
+        underlying="BANKNIFTY",
+        calibrated_prob=0.70,
+        expected_r=0.50,
+    )
+    assert not approved
+    assert "conflicting CE/PE" in reason
+
+    # 2. Opposite direction (CE) on NIFTY while BANKNIFTY PE is open must be blocked
+    nifty_ce = Order(
+        instrument="NIFTY_25650_CE",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        price=120.0,
+        quantity=25,
+    )
+    approved, reason = await risk_gate.evaluate_order_proposal(
+        order=nifty_ce,
+        stop_loss=90.0,
+        target=180.0,
+        account_id="test_user",
+        underlying="NIFTY",
+        calibrated_prob=0.70,
+        expected_r=0.50,
+    )
+    assert not approved
+    assert "Cross-index directional conflict" in reason
+
+    # 3. Same direction (PE) on NIFTY with low confidence must be blocked
+    nifty_pe = Order(
+        instrument="NIFTY_25650_PE",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        price=120.0,
+        quantity=25,
+    )
+    approved, reason = await risk_gate.evaluate_order_proposal(
+        order=nifty_pe,
+        stop_loss=90.0,
+        target=180.0,
+        account_id="test_user",
+        underlying="NIFTY",
+        calibrated_prob=0.61,
+        expected_r=0.30,
+    )
+    assert not approved
+    assert "high confidence" in reason
+
+    # 4. Same direction (PE) on NIFTY with high confidence & strong expectancy passes
+    approved, reason = await risk_gate.evaluate_order_proposal(
+        order=nifty_pe,
+        stop_loss=90.0,
+        target=180.0,
+        account_id="test_user",
+        underlying="NIFTY",
+        calibrated_prob=0.66,
+        expected_r=0.40,
+    )
+    assert approved, reason

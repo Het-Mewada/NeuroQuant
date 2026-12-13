@@ -89,7 +89,15 @@ async def enter_signal(session, decision, tick, chain, now=None, state=engine_st
         approved, reason = False, "Option reward-to-risk after modeled entry and exit costs is below minimum"
     else:
         approved, reason = await RiskEngineGate(session, state).evaluate_order_proposal(
-            order, stop, target, current_dt=now, quote=q)
+            order,
+            stop,
+            target,
+            current_dt=now,
+            quote=q,
+            underlying=tick.instrument,
+            calibrated_prob=decision.calibrated_probability,
+            expected_r=decision.expected_value_r,
+        )
     if not fresh(tick.timestamp, now) or not executable(q, now):
         return await skip("UNPRICEABLE", "Quote expired during evaluation")
     if not approved:

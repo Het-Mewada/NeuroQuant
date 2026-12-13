@@ -17,9 +17,9 @@ class ProbabilityCalibrator:
         Shrinks overconfident raw scores toward the prior mean (0.50).
         In non-stationary financial data, raw neural or heuristic scores are systematically overconfident.
         """
-        # Conservative Bayesian shrinkage toward 0.50
+        # Balanced Bayesian shrinkage toward 0.50 (reduces excessive conservatism)
         prior_mean = 0.50
-        shrinkage_weight = 0.65  # 65% raw score, 35% base prior
+        shrinkage_weight = 0.80  # 80% raw score, 20% base prior
         calibrated = (raw_confidence * shrinkage_weight) + (prior_mean * (1.0 - shrinkage_weight))
         return round(max(0.05, min(0.95, calibrated)), 4)
 
@@ -29,7 +29,7 @@ class ProbabilityCalibrator:
         entry_price: float,
         target_price: float,
         stop_loss_price: float,
-        estimated_friction_points: float = 2.0
+        estimated_friction_points: float = 1.0
     ) -> float:
         """
         Computes expected value in R-multiples:

@@ -5,14 +5,16 @@ import json
 import logging
 import math
 import time
+import urllib.request
 from datetime import datetime, time as clock_time, timezone
+from typing import List
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from app.core.config import settings
 from app.data.greeks import calculate_greeks, calculate_implied_volatility
-from app.models.domain import InstrumentType, OptionContract, Tick
+from app.models.domain import Candle, InstrumentType, OptionContract, Tick
 
 IST = ZoneInfo("Asia/Kolkata")
 UTC = timezone.utc
@@ -89,6 +91,57 @@ class LiveMarketDataFeed:
                     meta.get("regularMarketVolume", 0), exchange_time(meta["regularMarketTime"]))
         results = await asyncio.gather(*(yahoo(*item) for item in YAHOO_SYMBOLS.items()), return_exceptions=True)
         return [row for row in results if isinstance(row, tuple)]
+
+    def fetch_recent_candles(self, instrument: str, count: int = 50) -> List[Candle]:
+        """
+        Fetches recent 1-minute historical candles from Yahoo Finance for instant startup warmup.
+        """
+        symbols = {
+            "NIFTY": "%5ENSEI",
+            "BANKNIFTY": "%5ENSEBANK"
+        }
+        sym = symbols.get(instrument)
+        if not sym:
+            return []
+
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval=1m&range=1d"
+        headers = {"User-Agent": "Mozilla/5.0"}
+        candles: List[Candle] = []
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=5) as response:
+                data = json.loads(response.read().decode())
+                result = data["chart"]["result"][0]
+                timestamps = result.get("timestamp") or []
+                quote = result["indicators"]["quote"][0]
+                opens = quote.get("open") or []
+                highs = quote.get("high") or []
+                lows = quote.get("low") or []
+                closes = quote.get("close") or []
+                volumes = quote.get("volume") or []
+
+                for ts, o, h, l, c, v in zip(timestamps, opens, highs, lows, closes, volumes):
+                    if None in (ts, o, h, l, c):
+                        continue
+                    dt = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
+                    candles.append(
+                        Candle(
+                            instrument=instrument,
+                            timeframe="1m",
+                            timestamp=dt,
+                            open=round(float(o), 2),
+                            high=round(float(h), 2),
+                            low=round(float(l), 2),
+                            close=round(float(c), 2),
+                            volume=int(v or 100),
+                            open_interest=1000000
+                        )
+                    )
+        except Exception as e:
+            logger.warning(f"Startup candle backfill failed for {instrument}: {e}")
+            return []
+
+        return candles[-count:]
 
     async def stream_ticks(self, live_interval_seconds=2.0):
         self.is_running = True
